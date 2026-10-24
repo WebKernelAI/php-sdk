@@ -6,19 +6,36 @@ class Environment
 {
     public static function getTelemetry(): array
     {
+        $phpVersion = PHP_VERSION;
+        $eolStatus = 'supported';
+        $vulnerable = false;
+
+        if (version_compare($phpVersion, '8.1.0', '<')) {
+            $eolStatus = 'eol';
+            $vulnerable = true;
+        } elseif (version_compare($phpVersion, '8.2.0', '<')) {
+            $eolStatus = 'security_only_ended';
+            $vulnerable = true;
+        } elseif (version_compare($phpVersion, '8.3.0', '<')) {
+            $eolStatus = 'security_only';
+        }
+
         return [
-            'sdk_version' => '1.1.0',
-            'php_version' => PHP_VERSION,
-            'os'          => PHP_OS_FAMILY,
-            'server'      => $_SERVER['SERVER_SOFTWARE'] ?? 'CLI',
-            'framework'   => self::detectFramework(),
-            'extensions'  => [
+            'sdk_version'     => '1.1.0',
+            'php_version'     => $phpVersion,
+            'php_eol_status'  => $eolStatus,
+            'php_vulnerable'  => $vulnerable,
+            'sapi'            => php_sapi_name(),
+            'os'              => PHP_OS_FAMILY,
+            'server'          => $_SERVER['SERVER_SOFTWARE'] ?? 'CLI',
+            'framework'       => self::detectFramework(),
+            'extensions'      => [
                 'curl'    => extension_loaded('curl'),
                 'openssl' => extension_loaded('openssl'),
                 'json'    => extension_loaded('json'),
                 'apcu'    => extension_loaded('apcu'),
             ],
-            'memory_limit' => ini_get('memory_limit'),
+            'memory_limit'    => ini_get('memory_limit'),
         ];
     }
 
