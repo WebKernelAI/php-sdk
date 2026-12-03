@@ -126,14 +126,31 @@ class DashboardService
 
             case 'control-config':
                 $rules = $this->cache->get(SeoEngine::CACHE_KEY, []);
-                if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($data['config'])) {
-                    $rules['config'] = array_merge($rules['config'] ?? [], $data['config']);
-                    $this->seoService->updateRules($rules);
+                if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+                    if (isset($data['override_enabled'])) {
+                        $this->cache->set('wka_override_enabled', (bool) $data['override_enabled'], 86400 * 365);
+                    }
+                    if (isset($data['trust_badge_enabled'])) {
+                        $this->cache->set('wka_trust_badge_enabled', (bool) $data['trust_badge_enabled'], 86400 * 365);
+                    }
+                    if (isset($data['trust_badge_theme'])) {
+                        $this->cache->set('wka_trust_badge_theme', (string) $data['trust_badge_theme'], 86400 * 365);
+                    }
+                    if (isset($data['trust_badge_variant'])) {
+                        $this->cache->set('wka_trust_badge_variant', (string) $data['trust_badge_variant'], 86400 * 365);
+                    }
+                    if (isset($data['trust_badge_position'])) {
+                        $this->cache->set('wka_trust_badge_position', (string) $data['trust_badge_position'], 86400 * 365);
+                    }
+                    if (isset($data['config'])) {
+                        $rules['config'] = array_merge($rules['config'] ?? [], $data['config']);
+                        $this->seoService->updateRules($rules);
+                    }
                     $response = [
                         'status'  => 'success',
                         'success' => true,
                         'message' => 'Control configuration updated successfully.',
-                        'config'  => $rules['config']
+                        'config'  => $rules['config'] ?? []
                     ];
                 } else {
                     $storedConfig = $rules['config'] ?? [];

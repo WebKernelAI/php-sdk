@@ -85,8 +85,31 @@ class Client
     public function boot(): void
     {
         $this->dashboardService->boot();
+
+        // Connected-Only Gate: bypass WAF, RateLimiter, UploadGuard, Headers, and SEO when disconnected or unconfigured
+        if (empty($this->config->get('site_id')) || empty($this->config->get('hmac_secret'))) {
+            return;
+        }
+        if ($this->cache->get('wka_override_enabled', true) === false) {
+            return;
+        }
+
         $this->securityService->boot();
         $this->seoService->boot();
+
+        // Auto-apply Trust Badge on HTML responses when enabled from dashboard
+        if ($this->cache->get('wka_trust_badge_enabled', false) === true && PHP_SAPI !== 'cli') {
+            $siteId = (string) $this->config->get('site_id', '');
+            $host = $_SERVER['HTTP_HOST'] ?? $siteId;
+            $options = [
+                'theme'    => (string) $this->cache->get('wka_trust_badge_theme', 'dark'),
+                'variant'  => (string) $this->cache->get('wka_trust_badge_variant', 'secured'),
+                'position' => (string) $this->cache->get('wka_trust_badge_position', 'right'),
+            ];
+            ob_start(function (string $buffer) use ($host, $options): string {
+                return \WebKernelAI\Security\TrustBadge::inject($buffer, $host, $options);
+            });
+        }
     }
 
     /**
