@@ -1,6 +1,6 @@
 <?php
 
-namespace WebKernelAI\Security;
+namespace WebKernelAI\SDK\Security;
 
 class TrustBadge
 {

@@ -79,10 +79,20 @@ class RateLimiter
 
     public function getClientIp(): string
     {
+        $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+
+        // Forwarded headers are set by the client unless a proxy overwrites them, so they only
+        // count when the request comes from a proxy listed in WEBKERNELAI_TRUSTED_PROXIES
+        // (comma-separated IPs, or "*" when the app is only reachable through the proxy).
+        $trustedEnv = getenv('WEBKERNELAI_TRUSTED_PROXIES') ?: (defined('WEBKERNELAI_TRUSTED_PROXIES') ? (string) constant('WEBKERNELAI_TRUSTED_PROXIES') : '');
+        $trusted = array_filter(array_map('trim', explode(',', (string) $trustedEnv)));
+        if ($remote === '' || empty($trusted) || !(in_array('*', $trusted, true) || in_array($remote, $trusted, true))) {
+            return $remote !== '' ? $remote : '127.0.0.1';
+        }
+
         $headers = [
             'HTTP_CF_CONNECTING_IP', // Cloudflare
             'HTTP_X_FORWARDED_FOR',  // Standard proxy
-            'HTTP_CLIENT_IP',
             'REMOTE_ADDR'
         ];
 

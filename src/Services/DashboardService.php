@@ -62,7 +62,7 @@ class DashboardService
                 $response = [
                     'status'       => 'ok',
                     'message'      => 'WebKernelAI PHP SDK Active',
-                    'version'      => '1.1.0',
+                    'version'      => '1.1.1',
                     'site_id'      => $this->config->getSiteId(),
                     'capabilities' => [
                         'ping', 'info', 'files', 'meta-sync', 'control-config',
@@ -281,12 +281,12 @@ class DashboardService
                         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
                         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
                         curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-                        curl_setopt($ch, CURLOPT_USERAGENT, 'WebKernelAI-SDK/1.1.0');
+                        curl_setopt($ch, CURLOPT_USERAGENT, 'WebKernelAI-SDK/1.1.1');
                         $sitemapContent = curl_exec($ch) ?: '';
                         curl_close($ch);
                     }
                     if (empty($sitemapContent)) {
-                        $opts = ['http' => ['method' => 'GET', 'header' => "User-Agent: WebKernelAI-SDK/1.1.0\r\n"]];
+                        $opts = ['http' => ['method' => 'GET', 'header' => "User-Agent: WebKernelAI-SDK/1.1.1\r\n"]];
                         $sitemapContent = @file_get_contents($sitemapUrl, false, stream_context_create($opts)) ?: '';
                     }
                 }

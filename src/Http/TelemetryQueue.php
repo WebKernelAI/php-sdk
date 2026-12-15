@@ -70,25 +70,52 @@ class TelemetryQueue
             fastcgi_finish_request();
         }
 
-        // Send non-blocking background curl request
-        $url = $this->config->getApiBaseUrl() . $this->config->getApiEndpoint();
-        $payload = json_encode([
-            'action' => 'telemetry_batch',
-            'events' => $queue
-        ]);
+        // Send signed telemetry beacons to the cloud telemetry-beacon endpoint
+        $beaconPath = '/api/dashboard/wordpress/telemetry-beacon';
+        $url        = $this->config->getApiBaseUrl() . $beaconPath;
+        $secret     = $this->config->getPairingSecret();
+        $secretKey  = (strlen($secret) === 128 && ctype_xdigit($secret)) ? hex2bin($secret) : $secret;
 
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            'Content-Type: application/json',
-            'X-WebKernel-Site-ID: ' . $this->config->getSiteId(),
-        ]);
-        curl_setopt($ch, CURLOPT_TIMEOUT_MS, 2000); // Max 2s timeout
-        curl_setopt($ch, CURLOPT_NOSIGNAL, 1);
-        @curl_exec($ch);
-        @curl_close($ch);
+        foreach ($queue as $event) {
+            $rawType   = strtoupper((string) ($event['event_type'] ?? 'UNKNOWN'));
+            $eventType = match ($rawType) {
+                'MALWARE_SUSPICIOUS_FILE_ALERT' => 'malware_detected',
+                'SEO_SPAM_DETECTED'             => 'seo_spam_detected',
+                'RATE_LIMIT_BLOCKED'            => 'brute_force_lockout',
+                default                         => strtolower($rawType),
+            };
+
+            $payload = json_encode([
+                'event_type' => $eventType,
+                'severity'   => $event['data']['severity'] ?? 'high',
+                'details'    => $event['data'] ?? [],
+                'client_ip'  => $event['client_ip'] ?? null,
+                'uri'        => $event['uri'] ?? null,
+                'timestamp'  => $event['timestamp'] ?? time(),
+            ]);
+
+            $timestamp = (string) time();
+            $nonce     = bin2hex(random_bytes(8));
+            $bodyHash  = hash('sha256', $payload);
+            $canonical = "POST\n{$beaconPath}\n{$timestamp}\n{$nonce}\n{$bodyHash}";
+            $signature = hash_hmac('sha256', $canonical, $secretKey);
+
+            $ch = curl_init($url);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'Content-Type: application/json',
+                'x-webkernelai-site-id: ' . $this->config->getSiteId(),
+                'x-webkernelai-timestamp: ' . $timestamp,
+                'x-webkernelai-nonce: ' . $nonce,
+                'x-webkernelai-signature: ' . $signature,
+            ]);
+            curl_setopt($ch, CURLOPT_TIMEOUT_MS, 2000);
+            curl_setopt($ch, CURLOPT_NOSIGNAL, 1);
+            @curl_exec($ch);
+            @curl_close($ch);
+        }
 
         return true;
     }

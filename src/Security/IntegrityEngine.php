@@ -54,10 +54,19 @@ class IntegrityEngine
             ];
         }
 
+        $realRoot = realpath($rootDir);
+        if ($realRoot === false) {
+            return [
+                'success' => false,
+                'flagged' => [],
+                'error'   => 'Unable to resolve root directory.'
+            ];
+        }
+
         $whitelist = array_unique(array_map('strtolower', array_merge(self::$defaultAllowedDirs, $allowedDirs)));
         $flagged = [];
 
-        $items = @scandir($rootDir);
+        $items = @scandir($realRoot);
         if (!$items) {
             return [
                 'success' => false,
@@ -71,7 +80,11 @@ class IntegrityEngine
                 continue;
             }
 
-            $fullPath = $rootDir . DIRECTORY_SEPARATOR . $item;
+            $fullPath = $realRoot . DIRECTORY_SEPARATOR . $item;
+            $realItem = realpath($fullPath);
+            if ($realItem === false || strpos($realItem, $realRoot . DIRECTORY_SEPARATOR) !== 0) {
+                continue; // Strict per-site boundary: never follow symlinks or paths outside rootDir
+            }
 
             // 1. If it's a directory
             if (is_dir($fullPath)) {
@@ -127,9 +140,12 @@ class IntegrityEngine
                         'status'          => 'SUSPICIOUS',
                     ];
                 } else {
-                    // Check if it matches rogue SEO directory patterns (e.g. only index.php and sitemap.xml)
+                    // Check if it matches rogue SEO directory patterns (e.g. index.html + sitemap.xml, or only index.php/sitemap.xml)
                     $fileList = array_diff(@scandir($fullPath) ?: [], ['.', '..']);
-                    if (count($fileList) <= 3 && (in_array('index.php', $fileList) || in_array('sitemap.xml', $fileList))) {
+                    $hasIndexHtml = in_array('index.html', $fileList, true);
+                    $hasSitemap   = in_array('sitemap.xml', $fileList, true);
+                    $hasIndexPhp  = in_array('index.php', $fileList, true);
+                    if (($hasIndexHtml && $hasSitemap) || (count($fileList) <= 3 && ($hasIndexPhp || $hasSitemap || $hasIndexHtml))) {
                         $flagged[] = [
                             'type'            => 'SUSPICIOUS_SEO_SPAM_DIRECTORY',
                             'directory'       => $item,
@@ -138,9 +154,11 @@ class IntegrityEngine
                             'threats_details' => [
                                 [
                                     'status'      => 'SUSPICIOUS',
-                                    'severity'    => 'WARNING',
+                                    'severity'    => ($hasIndexHtml && $hasSitemap) ? 'CRITICAL' : 'WARNING',
                                     'signature'   => 'unrecognized_root_spam_directory',
-                                    'description' => 'Unrecognized root directory containing only entry files',
+                                    'description' => ($hasIndexHtml && $hasSitemap)
+                                        ? 'Unrecognized root directory containing SEO spam doorway files (index.html + sitemap.xml)'
+                                        : 'Unrecognized root directory containing only entry files',
                                     'file_path'   => $fullPath,
                                 ]
                             ],

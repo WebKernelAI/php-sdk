@@ -175,7 +175,12 @@ class SeoEngine
 
         // 3. JSON-LD Schema Injection
         if (!empty($schemas)) {
-            $jsonSchema = is_string($schemas) ? $schemas : json_encode($schemas, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+            // Always re-encode (a string is decoded first) with JSON_HEX_TAG, so no value can
+            // contain "</script>" and break out into the page.
+            $schemaValue = is_string($schemas) ? json_decode($schemas, true) : $schemas;
+            $jsonSchema = is_array($schemaValue)
+                ? json_encode($schemaValue, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_HEX_TAG | JSON_HEX_AMP)
+                : false;
             if ($jsonSchema) {
                 $injections[] = "<script type=\"application/ld+json\">\n{$jsonSchema}\n</script>";
             }

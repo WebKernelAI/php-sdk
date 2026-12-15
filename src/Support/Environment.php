@@ -21,7 +21,7 @@ class Environment
         }
 
         return [
-            'sdk_version'     => '1.1.0',
+            'sdk_version'     => '1.1.1',
             'php_version'     => $phpVersion,
             'php_eol_status'  => $eolStatus,
             'php_vulnerable'  => $vulnerable,

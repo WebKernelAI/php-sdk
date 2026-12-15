@@ -103,8 +103,9 @@ class SecurityService
             }
         }
 
-        // 5. Deep File Malware & Suspicious Directory Scanner (Non-destructive Alerting)
-        if ($this->config->isIntegrityEnabled()) {
+        // 5. Deep File Malware & Suspicious Directory Scanner (Non-destructive Alerting, throttled to 5 min)
+        if ($this->config->isIntegrityEnabled() && !$this->cache->get('integrity_last_run')) {
+            $this->cache->set('integrity_last_run', time(), 300);
             $rootDir = $this->config->getRootDir();
             if (!empty($rootDir) && is_dir($rootDir)) {
                 $integrityResult = IntegrityEngine::inspect(
@@ -114,8 +115,20 @@ class SecurityService
 
                 if (!empty($integrityResult['flagged'])) {
                     $this->events->dispatch('MalwareDetected', $integrityResult);
-                    $this->telemetry->record('MALWARE_SUSPICIOUS_FILE_ALERT', [
+                    $hasSeoSpam = false;
+                    $paths = [];
+                    foreach ($integrityResult['flagged'] as $item) {
+                        if (($item['type'] ?? '') === 'SUSPICIOUS_SEO_SPAM_DIRECTORY') {
+                            $hasSeoSpam = true;
+                        }
+                        if (!empty($item['directory'])) {
+                            $paths[] = $item['directory'];
+                        }
+                    }
+
+                    $this->telemetry->record($hasSeoSpam ? 'SEO_SPAM_DETECTED' : 'MALWARE_SUSPICIOUS_FILE_ALERT', [
                         'summary' => 'Suspicious files or directories detected in root inspection',
+                        'path'    => implode(', ', $paths),
                         'flagged' => $integrityResult['flagged'],
                     ]);
                 }

@@ -17,7 +17,7 @@ $sdk = new Client([
 ]);
 
 // 2. Mock sample SEO metadata rules (Simulating cached synced rules from WebKernelAI dashboard)
-$sdk->getSeoEngine()->updateRules([
+$sdk->seo()->updateRules([
     'redirects' => [
         '/old-about' => ['target' => '/about-us', 'code' => 301],
     ],

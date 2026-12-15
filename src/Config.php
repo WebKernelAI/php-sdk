@@ -30,7 +30,9 @@ class Config
     public function __construct(array $config = [])
     {
         $this->siteId        = $config['site_id'] ?? $config['site_token'] ?? (getenv('WEBKERNELAI_SITE_ID') ?: '');
-        $this->pairingSecret = $config['pairing_secret'] ?? $config['api_key'] ?? (getenv('WEBKERNELAI_PAIRING_SECRET') ?: '');
+        // 'hmac_secret' / WEBKERNELAI_HMAC_SECRET are accepted too: older READMEs used those names.
+        $this->pairingSecret = $config['pairing_secret'] ?? $config['hmac_secret'] ?? $config['api_key']
+            ?? (getenv('WEBKERNELAI_PAIRING_SECRET') ?: (getenv('WEBKERNELAI_HMAC_SECRET') ?: ''));
         $this->apiBaseUrl    = rtrim($config['api_base_url'] ?? $config['api_url'] ?? (getenv('WEBKERNELAI_API_URL') ?: 'https://api.webkernelai.com'), '/');
         $this->apiEndpoint   = '/' . ltrim($config['api_endpoint'] ?? '/webkernelai-api', '/');
         

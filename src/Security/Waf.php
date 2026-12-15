@@ -74,7 +74,14 @@ class Waf
 
         // 2. Check Active Admin Session (CodeIgniter & standard PHP sessions)
         if (session_status() === PHP_SESSION_ACTIVE || !empty($_SESSION)) {
-            $adminKeys = ['admin_id', 'is_admin', 'user_id', 'logged_in', 'admin_logged_in', 'admin', 'authenticated'];
+            // Only keys that mean "administrator". Generic keys such as user_id or logged_in are
+            // set for every signed-in visitor, which turned the firewall off for all of them.
+            // Sites with another admin flag can list it in WEBKERNELAI_ADMIN_SESSION_KEYS.
+            $adminKeys = ['admin_id', 'is_admin', 'admin_logged_in'];
+            $extraKeys = getenv('WEBKERNELAI_ADMIN_SESSION_KEYS');
+            if ($extraKeys) {
+                $adminKeys = array_merge($adminKeys, array_filter(array_map('trim', explode(',', $extraKeys))));
+            }
             foreach ($adminKeys as $key) {
                 if (!empty($_SESSION[$key])) {
                     return ['blocked' => false, 'bypassed' => true, 'reason' => 'authenticated_admin_session'];
