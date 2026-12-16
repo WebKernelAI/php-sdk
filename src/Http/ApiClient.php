@@ -40,7 +40,7 @@ class ApiClient
             'X-WebKernelAI-Timestamp: ' . $timestamp,
             'X-WebKernelAI-Nonce: ' . $nonce,
             'X-WebKernelAI-Signature: ' . $signature,
-            'User-Agent: WebKernelAI-PHP-SDK/1.1.1 (' . PHP_OS_FAMILY . ')',
+            'User-Agent: WebKernelAI-PHP-SDK/1.2.0 (' . PHP_OS_FAMILY . ')',
         ];
 
         $attempt     = 0;

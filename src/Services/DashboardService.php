@@ -62,18 +62,36 @@ class DashboardService
                 $response = [
                     'status'       => 'ok',
                     'message'      => 'WebKernelAI PHP SDK Active',
-                    'version'      => '1.1.1',
+                    'version'      => \WebKernelAI\SDK\Http\RequestTelemetry::SDK_VERSION,
                     'site_id'      => $this->config->getSiteId(),
+                    'php_version'  => PHP_VERSION,
+                    'server'       => (string) ($_SERVER['SERVER_SOFTWARE'] ?? ''),
+                    'telemetry'    => $this->config->isTelemetryEnabled(),
+                    // Only actions this SDK implements; the dashboard hides the rest.
                     'capabilities' => [
-                        'ping', 'info', 'files', 'meta-sync', 'control-config',
-                        'taxonomy-scan', 'taxonomy-controls', 'seo-objects',
-                        'security-hardening', 'security-hardening-reset-defaults',
-                        'security-headers-apply', 'advanced-security',
-                        'advanced-security-production-lock', 'advanced-security-history',
-                        'advanced-security-rollback', 'text-controls', 'redirects', 'schemas',
-                        'security-scan-v2', 'infections'
+                        'ping', 'info', 'files', 'meta-sync', 'control-config', 'seo-objects',
+                        'security-overview', 'text-controls', 'redirects', 'schemas', 'security-scan-v2', 'infections',
+                        'sync_rules', 'purge_cache'
                     ],
+                    'text_files'   => $this->textFileStatus(),
                     'timestamp'    => time()
+                ];
+                break;
+
+            case 'security-overview':
+                $response = [
+                    'schemaVersion' => 1,
+                    'php_version'   => PHP_VERSION,
+                    'core'          => [
+                        'platform'    => 'php-sdk',
+                        'php_version' => PHP_VERSION,
+                        'sdk_version' => \WebKernelAI\SDK\Http\RequestTelemetry::SDK_VERSION,
+                        'server'      => (string) ($_SERVER['SERVER_SOFTWARE'] ?? ''),
+                    ],
+                    'plugins'       => [],
+                    'findings'      => [],
+                    'updates_note'  => '',
+                    'scanned_at'    => gmdate('c'),
                 ];
                 break;
 
@@ -153,7 +171,10 @@ class DashboardService
                         'config'  => $rules['config'] ?? []
                     ];
                 } else {
-                    $storedConfig = $rules['config'] ?? [];
+                    $storedConfig = array_merge(
+                        is_array($rules['config'] ?? null) ? $rules['config'] : [],
+                        SecurityService::textControls($this->cache)
+                    );
                     $response = [
                         'status' => 'success',
                         'config' => array_merge([
@@ -174,13 +195,44 @@ class DashboardService
                 break;
 
             case 'text-controls':
-                $response = [
-                    'status' => 'success',
-                    'controls' => [
-                        'disable_comments' => false,
-                        'strip_html_tags'  => false,
-                    ]
-                ];
+                $rules = $this->cache->get('control_config', []);
+                if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+                    $incoming = is_array($data['config'] ?? null) ? $data['config'] : $data;
+                    $existing = is_array($rules['config'] ?? null) ? $rules['config'] : [];
+                    $previous = $existing;
+                    foreach (['robots_enabled', 'robots_content', 'llms_enabled', 'llms_content'] as $key) {
+                        if (array_key_exists($key, $incoming)) {
+                            $existing[$key] = $incoming[$key];
+                        }
+                    }
+                    $rules['config'] = $existing;
+                    // Permanent: these must not silently expire and fall back to old content.
+                    $this->cache->set('control_config', $rules, 0);
+                    // The sitemap switch lives in the SEO rules the sitemap handler reads.
+                    if (array_key_exists('sitemap_enabled', $incoming)) {
+                        $seoRules = $this->cache->get(SeoEngine::CACHE_KEY, []);
+                        $seoRules = is_array($seoRules) ? $seoRules : [];
+                        $seoRules['config'] = array_merge(is_array($seoRules['config'] ?? null) ? $seoRules['config'] : [], ['sitemap_enabled' => (bool) $incoming['sitemap_enabled']]);
+                        $this->seoService->updateRules($seoRules);
+                        $existing['sitemap_enabled'] = (bool) $incoming['sitemap_enabled'];
+                    }
+                    $response = [
+                        'status'    => 'success',
+                        'config'    => $existing,
+                        'file_sync' => $this->syncTextFiles($existing, $previous, is_array($data['sync_files'] ?? null) ? $data['sync_files'] : null),
+                    ];
+                } else {
+                    $storedConfig = SecurityService::textControls($this->cache);
+                    $response = [
+                        'status' => 'success',
+                        'config' => array_merge([
+                            'robots_enabled' => false,
+                            'robots_content' => "User-agent: *\nAllow: /\n",
+                            'llms_enabled'   => false,
+                            'llms_content'   => '',
+                        ], is_array($storedConfig) ? $storedConfig : []),
+                    ];
+                }
                 break;
 
             case 'redirects':
@@ -281,12 +333,12 @@ class DashboardService
                         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
                         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
                         curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-                        curl_setopt($ch, CURLOPT_USERAGENT, 'WebKernelAI-SDK/1.1.1');
+                        curl_setopt($ch, CURLOPT_USERAGENT, 'WebKernelAI-SDK/1.2.0');
                         $sitemapContent = curl_exec($ch) ?: '';
                         curl_close($ch);
                     }
                     if (empty($sitemapContent)) {
-                        $opts = ['http' => ['method' => 'GET', 'header' => "User-Agent: WebKernelAI-SDK/1.1.1\r\n"]];
+                        $opts = ['http' => ['method' => 'GET', 'header' => "User-Agent: WebKernelAI-SDK/1.2.0\r\n"]];
                         $sitemapContent = @file_get_contents($sitemapUrl, false, stream_context_create($opts)) ?: '';
                     }
                 }
@@ -455,6 +507,67 @@ class DashboardService
         header('Content-Type: application/json');
         echo json_encode($response);
         exit(0);
+    }
+
+    /**
+     * The web server serves a physical llms.txt / robots.txt from the document root before PHP
+     * ever runs, so the SDK's dynamic copy would never be seen. When such a file exists and is
+     * writable, write the dashboard content into it (keeping a one-time backup of the original).
+     */
+    private function syncTextFiles(array $cfg, array $previous, ?array $requested = null): array
+    {
+        $result = [];
+        foreach (['llms' => 'llms.txt', 'robots' => 'robots.txt'] as $key => $file) {
+            $path = $this->documentRoot() . '/' . $file;
+            // The dashboard sends every field on each save: only touch a file whose settings
+            // changed now, so saving llms.txt never rewrites the site's robots.txt.
+            $changed = ($cfg[$key . '_enabled'] ?? null) !== ($previous[$key . '_enabled'] ?? null)
+                || (string) ($cfg[$key . '_content'] ?? '') !== (string) ($previous[$key . '_content'] ?? '');
+            $wanted = $requested !== null ? in_array($file, $requested, true) : ($changed || empty($previous));
+            if (!$wanted) {
+                $result[$file] = 'unchanged';
+                continue;
+            }
+            if (empty($cfg[$key . '_enabled']) || !isset($cfg[$key . '_content']) || trim((string) $cfg[$key . '_content']) === '') {
+                $result[$file] = 'not_enabled';
+                continue;
+            }
+            if ($this->documentRoot() === '' || !file_exists($path)) {
+                $result[$file] = 'served_dynamically';
+                continue;
+            }
+            if (!is_writable($path)) {
+                $result[$file] = 'static_file_not_writable';
+                continue;
+            }
+            $backup = $path . '.wka-backup';
+            if (!file_exists($backup)) {
+                @copy($path, $backup);
+            }
+            $content = rtrim(str_replace("\r\n", "\n", (string) $cfg[$key . '_content'])) . "\n";
+            $result[$file] = @file_put_contents($path, $content, LOCK_EX) !== false ? 'static_file_updated' : 'static_file_write_failed';
+        }
+        return $result;
+    }
+
+    private function textFileStatus(): array
+    {
+        $out = [];
+        foreach (['llms.txt', 'robots.txt', 'sitemap.xml'] as $file) {
+            $path = $this->documentRoot() . '/' . $file;
+            $exists = $this->documentRoot() !== '' && file_exists($path);
+            $out[$file] = [
+                'static_file' => $exists,
+                'writable'    => $exists && is_writable($path),
+                'modified_at' => $exists ? gmdate('c', (int) filemtime($path)) : null,
+            ];
+        }
+        return $out;
+    }
+
+    private function documentRoot(): string
+    {
+        return rtrim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''), '/\\');
     }
 
     public function pullLatestRules(): array

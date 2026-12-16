@@ -11,6 +11,8 @@ use WebKernelAI\SDK\Security\IntegrityEngine;
 use WebKernelAI\SDK\Security\MalwareScanner;
 use WebKernelAI\SDK\Security\RateLimiter;
 use WebKernelAI\SDK\Http\TelemetryQueue;
+use WebKernelAI\SDK\Http\RequestTelemetry;
+use WebKernelAI\SDK\Engine\SeoEngine;
 use WebKernelAI\SDK\Events\EventDispatcher;
 
 class SecurityService
@@ -21,6 +23,9 @@ class SecurityService
     private Waf $waf;
     private RateLimiter $rateLimiter;
     private TelemetryQueue $telemetry;
+    private RequestTelemetry $requestTelemetry;
+    private string $outcome = 'ALLOWED';
+    private array $outcomeExtra = [];
 
     public function __construct(Config $config, CacheManager $cache, EventDispatcher $events)
     {
@@ -29,6 +34,7 @@ class SecurityService
         $this->events      = $events;
         $this->rateLimiter = new RateLimiter($this->cache, $config->getRateLimitMaxRequests(), $config->getRateLimitWindow());
         $this->telemetry   = new TelemetryQueue($config, $this->cache);
+        $this->requestTelemetry = new RequestTelemetry($config, $this->cache);
 
         // Load dynamic rules & banned IPs from local cache
         $dynamicRules   = $this->cache->get('dynamic_waf_rules', []);
@@ -41,11 +47,59 @@ class SecurityService
         register_shutdown_function([$this->telemetry, 'flushAsync']);
     }
 
+    /**
+     * Robots/llms settings pushed from the dashboard. The text-controls action keeps them in
+     * 'control_config'; older SDKs kept them in the SEO rules' config, read as a fallback.
+     */
+    public static function textControls(CacheManager $cache): array
+    {
+        $controlCfg = $cache->get('control_config', []);
+        $cfg = is_array($controlCfg['config'] ?? null) ? $controlCfg['config'] : [];
+        $seoRules = $cache->get(SeoEngine::CACHE_KEY, []);
+        $legacy = is_array($seoRules['config'] ?? null) ? $seoRules['config'] : [];
+        foreach (['robots_enabled', 'robots_content', 'llms_enabled', 'llms_content'] as $k) {
+            if (!array_key_exists($k, $cfg) && array_key_exists($k, $legacy)) {
+                $cfg[$k] = $legacy[$k];
+            }
+        }
+        return $cfg;
+    }
+
+    public function recordRequestTelemetry(): void
+    {
+        try {
+            $this->requestTelemetry->record($this->outcome, $this->outcomeExtra);
+        } catch (\Throwable $e) {
+            // Telemetry must never break the site.
+        }
+    }
+
     public function boot(): self
     {
+        // One telemetry entry per request, written after the response (also after exit()).
+        register_shutdown_function([$this, 'recordRequestTelemetry']);
+
         // 1. Enforce HTTP Security Headers
         if ($this->config->isHeadersEnabled()) {
             Headers::inject();
+        }
+
+        // 1b. Serve dynamic llms.txt / robots.txt if enabled in dashboard control_config
+        $reqPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+        if ($reqPath === '/llms.txt' || $reqPath === '/robots.txt') {
+            $cfg = self::textControls($this->cache);
+            if ($reqPath === '/llms.txt' && !empty($cfg['llms_enabled']) && !empty($cfg['llms_content'])) {
+                header('Content-Type: text/plain; charset=utf-8');
+                header('Cache-Control: public, max-age=300');
+                echo (string) $cfg['llms_content'];
+                exit(0);
+            }
+            if ($reqPath === '/robots.txt' && !empty($cfg['robots_enabled']) && !empty($cfg['robots_content'])) {
+                header('Content-Type: text/plain; charset=utf-8');
+                header('Cache-Control: public, max-age=300');
+                echo (string) $cfg['robots_content'];
+                exit(0);
+            }
         }
 
         // 2. IP Rate Limiting & Anti-Brute-Force Shield
@@ -54,6 +108,8 @@ class SecurityService
             if ($rateCheck['blocked']) {
                 $this->events->dispatch('RateLimitExceeded', $rateCheck);
                 $this->telemetry->record('RATE_LIMIT_BLOCKED', $rateCheck);
+                $this->outcome = 'RATE_LIMITED';
+                $this->outcomeExtra = ['threat_category' => 'rate_limit', 'severity' => 'medium', 'mitigation_action' => 'throttle', 'block_reason' => 'Rate limit exceeded'];
 
                 http_response_code(429);
                 header('Retry-After: ' . ($rateCheck['retry_after'] ?? 60));
@@ -73,6 +129,8 @@ class SecurityService
             if ($uploadThreat !== null) {
                 $this->events->dispatch('UploadBlocked', $uploadThreat);
                 $this->telemetry->record('UPLOAD_THREAT_BLOCKED', $uploadThreat);
+                $this->outcome = 'BLOCKED';
+                $this->outcomeExtra = ['threat_category' => 'malicious_upload', 'severity' => 'high', 'mitigation_action' => 'block', 'block_reason' => (string) ($uploadThreat['reason'] ?? 'dangerous_payload')];
 
                 http_response_code(403);
                 header('Content-Type: application/json');
@@ -91,6 +149,8 @@ class SecurityService
             if ($wafResult['blocked']) {
                 $this->events->dispatch('ThreatBlocked', $wafResult);
                 $this->telemetry->record('WAF_THREAT_BLOCKED', $wafResult);
+                $this->outcome = 'BLOCKED';
+                $this->outcomeExtra = ['threat_category' => strtolower((string) ($wafResult['type'] ?? 'waf')), 'severity' => 'high', 'mitigation_action' => 'block', 'block_reason' => 'WAF rule: ' . (string) ($wafResult['type'] ?? 'unknown')];
 
                 http_response_code(403);
                 header('Content-Type: application/json');
