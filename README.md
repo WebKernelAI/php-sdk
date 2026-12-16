@@ -73,6 +73,13 @@ Without Composer, `require 'path/to/webkernelai-php-sdk/bootstrap.php';` boots t
 
 ## Changelog
 
+### 1.2.0
+- **New:** request telemetry. Each request's outcome (allowed, blocked, rate-limited) is batched and sent, HMAC-signed, to the dashboard, which fills the "Cloud WAF & Zero-Trust Attack Shield" panel. Before this the panel always showed "Telemetry Offline" for PHP SDK sites.
+- **Fixed:** llms.txt / robots.txt saved in the dashboard could be ignored: they were kept in two different places, and the copy expired after 30 days. They are now stored in one place, permanently.
+- **Fixed:** a physical `llms.txt` / `robots.txt` in the document root is served by the web server before PHP runs, so dashboard edits never showed. If the file is writable, the SDK now writes the dashboard content into it (the original is kept as `<file>.wka-backup`).
+- **Fixed:** the dashboard's sitemap on/off switch had no effect.
+- **New:** `security-overview` action (PHP version for the dashboard). `ping` reports only the actions the SDK actually implements.
+
 ### 1.1.1
 - **Fixed:** `Client::boot()` crashed on every request (`Call to undefined method Config::get()`). With `bootstrap.php` the error was only logged, so the firewall, rate limiter, security headers, SEO rules and trust badge never ran. Update as soon as possible.
 - **Fixed:** the trust badge class was in the wrong namespace and couldn't be loaded, so the badge never appeared.

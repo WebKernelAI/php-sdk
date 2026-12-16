@@ -226,19 +226,20 @@ class IntegrityEngine
     }
 
     /**
-     * Ensure critical files (.htaccess, index.php) are protected with read-only permissions.
+     * Ensure critical files (.htaccess) have safe non-world-writable permissions (0644).
+     * Never sets 0444 on index.php as that breaks PHP-FPM/suEXEC on many hosts.
      */
     public static function protectCoreFiles(string $rootDir): array
     {
         $protected = [];
-        $filesToCheck = ['.htaccess', 'index.php'];
+        $filesToCheck = ['.htaccess'];
 
         foreach ($filesToCheck as $file) {
             $filePath = $rootDir . DIRECTORY_SEPARATOR . $file;
             if (file_exists($filePath)) {
                 $currentPerms = fileperms($filePath) & 0777;
-                if ($currentPerms !== 0444) {
-                    if (@chmod($filePath, 0444)) {
+                if (($currentPerms & 0022) !== 0) {
+                    if (@chmod($filePath, 0644)) {
                         $protected[] = $file;
                     }
                 }
