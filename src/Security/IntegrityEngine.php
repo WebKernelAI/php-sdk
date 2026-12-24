@@ -129,8 +129,33 @@ class IntegrityEngine
 
                 // Deeply scan files inside this unrecognized directory for malware/cloaking
                 $dirThreats = MalwareScanner::scanDirectory($fullPath, 2, 50);
+                $names = array_map('strtolower', @scandir($fullPath) ?: []);
+                $isDoorway = (in_array('index.html', $names, true) || in_array('index.htm', $names, true)) && in_array('sitemap.xml', $names, true);
+                $isJapanese = false;
+                foreach (['index.html', 'index.htm', 'index.php'] as $page) {
+                    $isJapanese = $isJapanese || MalwareScanner::isJapaneseSpamPage($fullPath . DIRECTORY_SEPARATOR . $page);
+                }
 
-                if (!empty($dirThreats)) {
+                if ($isDoorway || $isJapanese) {
+                    // The usual SEO-spam hack: a new folder with its own page and sitemap, the rest of the site untouched.
+                    array_unshift($dirThreats, [
+                        'status'      => $isJapanese ? 'MALICIOUS' : 'SUSPICIOUS',
+                        'severity'    => 'CRITICAL',
+                        'signature'   => $isJapanese ? 'japanese_keyword_hack' : 'unrecognized_root_spam_directory',
+                        'description' => $isJapanese
+                            ? 'Unknown folder with a Japanese shop page (Japanese keyword hack)'
+                            : 'Unrecognized root directory containing SEO spam doorway files (index.html + sitemap.xml)',
+                        'file_path'   => $fullPath,
+                    ]);
+                    $flagged[] = [
+                        'type'            => 'SUSPICIOUS_SEO_SPAM_DIRECTORY',
+                        'directory'       => $item,
+                        'path'            => $fullPath,
+                        'threat_count'    => count($dirThreats),
+                        'threats_details' => $dirThreats,
+                        'status'          => $isJapanese ? 'MALICIOUS' : 'SUSPICIOUS',
+                    ];
+                } elseif (!empty($dirThreats)) {
                     $flagged[] = [
                         'type'            => 'SUSPICIOUS_DIRECTORY_MALWARE',
                         'directory'       => $item,
@@ -140,25 +165,23 @@ class IntegrityEngine
                         'status'          => 'SUSPICIOUS',
                     ];
                 } else {
-                    // Check if it matches rogue SEO directory patterns (e.g. index.html + sitemap.xml, or only index.php/sitemap.xml)
+                    // A folder with nothing but an entry file: worth listing in the dashboard, often harmless.
                     $fileList = array_diff(@scandir($fullPath) ?: [], ['.', '..']);
                     $hasIndexHtml = in_array('index.html', $fileList, true);
                     $hasSitemap   = in_array('sitemap.xml', $fileList, true);
                     $hasIndexPhp  = in_array('index.php', $fileList, true);
-                    if (($hasIndexHtml && $hasSitemap) || (count($fileList) <= 3 && ($hasIndexPhp || $hasSitemap || $hasIndexHtml))) {
+                    if (count($fileList) <= 3 && ($hasIndexPhp || $hasSitemap || $hasIndexHtml)) {
                         $flagged[] = [
-                            'type'            => 'SUSPICIOUS_SEO_SPAM_DIRECTORY',
+                            'type'            => 'UNKNOWN_DIRECTORY',
                             'directory'       => $item,
                             'path'            => $fullPath,
                             'threat_count'    => 1,
                             'threats_details' => [
                                 [
                                     'status'      => 'SUSPICIOUS',
-                                    'severity'    => ($hasIndexHtml && $hasSitemap) ? 'CRITICAL' : 'WARNING',
-                                    'signature'   => 'unrecognized_root_spam_directory',
-                                    'description' => ($hasIndexHtml && $hasSitemap)
-                                        ? 'Unrecognized root directory containing SEO spam doorway files (index.html + sitemap.xml)'
-                                        : 'Unrecognized root directory containing only entry files',
+                                    'severity'    => 'WARNING',
+                                    'signature'   => 'unrecognized_root_directory',
+                                    'description' => 'Unrecognized root directory containing only entry files',
                                     'file_path'   => $fullPath,
                                 ]
                             ],

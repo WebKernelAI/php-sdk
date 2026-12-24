@@ -62,7 +62,10 @@ class CacheManager
             'value'      => $value
         ];
 
-        $json = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        $json = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) {
+            return false; // never replace good data with an empty file
+        }
         
         // Atomic file write using temp file renaming
         $tmpFile = $filePath . '.' . uniqid('tmp_', true);

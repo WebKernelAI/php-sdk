@@ -4,19 +4,11 @@ namespace WebKernelAI\SDK\Security;
 
 class Waf
 {
-    private static array $builtinRules = [
-        'sqli'      => '/(union\s+select|select\s+.*\s+from|insert\s+into|delete\s+from|drop\s+table|update\s+.*\s+set|alter\s+table|exec\s*\(|benchmark\s*\(|sleep\s*\()/i',
-        'xss'       => '/(<script[\s>]|javascript:|onload\s*=|onerror\s*=|document\.cookie|document\.location|<iframe|<object|<embed)/i',
-        'traversal' => '/(\.\.\/|\.\.\\\|proc\/self\/environ|etc\/passwd|boot\.ini|win\.ini)/i',
-        'rce'       => '/(;\s*(cat|ls|whoami|nc|bash|sh|curl|wget|chmod|python|perl|php)(\s+|$|;)|eval\s*\(|system\s*\(|passthru\s*\(|shell_exec\s*\(|exec\s*\()/i',
-        'wp_probe'  => '/(\bxmlrpc\.php\b|\bwp-login\.php\b|\bsetup-config\.php\b|\bwp-admin\/install\.php\b|\bwp-content\/plugins\/)/i',
-        'wrappers'  => '/(php:\/\/input|php:\/\/filter|phar:\/\/|data:\/\/|expect:\/\/)/i',
-    ];
-
     private array $dynamicRules = [];
     private array $bannedIps = [];
     private array $excludedRoutes = [];
     private array $whitelistedIps = [];
+    private array $allowedPaths = [];
 
     public function __construct(array $dynamicRules = [], array $bannedIps = [], array $excludedRoutes = [], array $whitelistedIps = [])
     {
@@ -50,24 +42,32 @@ class Waf
         return $this;
     }
 
+    /** Apply settings from the dashboard's Firewall tab, on top of the ones in the site's code. */
+    public function applySettings(array $settings): self
+    {
+        $this->bannedIps      = array_merge($this->bannedIps, $settings['blocked_ips'] ?? []);
+        $this->whitelistedIps = array_merge($this->whitelistedIps, $settings['allowed_ips'] ?? []);
+        $this->allowedPaths   = $settings['allowed_paths'] ?? [];
+        return $this;
+    }
+
     /**
      * Inspect superglobal arrays, request URI, and IP for threats.
      */
     public function inspectRequest(): array
     {
-        $clientIp = $_SERVER['REMOTE_ADDR'] ?? '';
+        $clientIp = RateLimiter::visitorIp();
 
         // 0. Check IP Whitelist (Immediate bypass)
-        if (!empty($clientIp) && in_array($clientIp, $this->whitelistedIps, true)) {
+        if (!empty($clientIp) && WafEngine::ipListed($clientIp, $this->whitelistedIps)) {
             return ['blocked' => false, 'bypassed' => true, 'reason' => 'whitelisted_ip'];
         }
 
         // 1. Check Excluded Routes (e.g. /admin, /backend, /administrator, /dashboard)
-        $requestUri = $_SERVER['REQUEST_URI'] ?? '';
-        $cleanUri = parse_url($requestUri, PHP_URL_PATH) ?: $requestUri;
+        $cleanUri = WafEngine::requestPath();
         foreach ($this->excludedRoutes as $route) {
             $trimmedRoute = '/' . trim($route, '/');
-            if (stripos($cleanUri, $trimmedRoute) === 0) {
+            if (strpos($cleanUri, '..') === false && stripos($cleanUri, $trimmedRoute) === 0) {
                 return ['blocked' => false, 'bypassed' => true, 'reason' => 'excluded_route', 'route' => $route];
             }
         }
@@ -90,7 +90,7 @@ class Waf
         }
 
         // 3. Check IP Blacklist
-        if (!empty($clientIp) && in_array($clientIp, $this->bannedIps, true)) {
+        if (!empty($clientIp) && WafEngine::ipListed($clientIp, $this->bannedIps)) {
             return [
                 'blocked' => true,
                 'type'    => 'banned_ip',
@@ -99,22 +99,30 @@ class Waf
             ];
         }
 
-        // 2. Check Request Payloads
+        // 4. Exceptions from the dashboard. A blocked IP stays blocked on these paths too.
+        if (WafEngine::pathListed($cleanUri, $this->allowedPaths)) {
+            return ['blocked' => false, 'bypassed' => true, 'reason' => 'allowed_path'];
+        }
+
+        // 5. Check the path, then everything the visitor sent
+        $type = WafEngine::match($cleanUri, 'path');
+        if ($type !== null) {
+            return ['blocked' => true, 'type' => $type, 'source' => 'URI', 'key' => 'path'];
+        }
         $payloads = [
             'GET'    => $_GET ?? [],
             'POST'   => $_POST ?? [],
             'COOKIE' => $_COOKIE ?? [],
-            'URI'    => $_SERVER['REQUEST_URI'] ?? '',
+            'BODY'   => WafEngine::rawBody(),
         ];
-
         foreach ($payloads as $source => $data) {
-            $threat = $this->scanData($data, $source);
+            $threat = WafEngine::scan($data) ?? $this->matchDynamicRules($data);
             if ($threat !== null) {
                 return [
                     'blocked' => true,
                     'type'    => $threat['type'],
                     'source'  => $source,
-                    'key'     => $threat['key'],
+                    'key'     => $threat['key'] !== '' ? $threat['key'] : strtolower($source),
                 ];
             }
         }
@@ -122,35 +130,25 @@ class Waf
         return ['blocked' => false];
     }
 
-    private function scanData($data, string $source, string $parentKey = ''): ?array
+    /** Rules added in code or synced to this site, on top of the shared ones. */
+    private function matchDynamicRules($data, string $key = ''): ?array
     {
         if (is_array($data)) {
-            foreach ($data as $key => $value) {
-                $fullKey = $parentKey ? "{$parentKey}.{$key}" : $key;
-                $match = $this->scanData($value, $source, $fullKey);
+            foreach ($data as $name => $value) {
+                $match = $this->matchDynamicRules($value, $key === '' ? (string) $name : "{$key}.{$name}");
                 if ($match !== null) {
                     return $match;
                 }
             }
             return null;
         }
-
         if (is_string($data)) {
-            // Builtin rules
-            foreach (self::$builtinRules as $type => $pattern) {
-                if (preg_match($pattern, $data)) {
-                    return ['type' => $type, 'key' => $parentKey ?: $source];
-                }
-            }
-
-            // Dynamic cloud-synced rules
             foreach ($this->dynamicRules as $ruleName => $pattern) {
                 if (@preg_match($pattern, $data)) {
-                    return ['type' => 'dynamic_' . $ruleName, 'key' => $parentKey ?: $source];
+                    return ['type' => 'dynamic_' . $ruleName, 'key' => $key];
                 }
             }
         }
-
         return null;
     }
 }

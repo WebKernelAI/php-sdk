@@ -9,12 +9,16 @@ class TelemetryQueue
 {
     private Config $config;
     private CacheManager $cache;
-    private const QUEUE_CACHE_KEY = 'telemetry_queue';
+    private string $queueKey;
+    private string $pauseKey;
+    private const RETRY_AFTER = 60;
 
     public function __construct(Config $config, CacheManager $cache)
     {
         $this->config = $config;
         $this->cache  = $cache;
+        $this->queueKey = 'telemetry_queue_' . $config->getSiteKey();
+        $this->pauseKey = 'telemetry_pause_' . $config->getSiteKey();
     }
 
     /**
@@ -31,13 +35,13 @@ class TelemetryQueue
             'site_id'    => $this->config->getSiteId(),
             'event_type' => $eventType,
             'timestamp'  => time(),
-            'client_ip'  => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1',
+            'client_ip'  => \WebKernelAI\SDK\Security\RateLimiter::visitorIp(),
             'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? 'Unknown',
             'uri'        => $_SERVER['REQUEST_URI'] ?? '/',
             'data'       => $data,
         ];
 
-        $queue = $this->cache->get(self::QUEUE_CACHE_KEY, []);
+        $queue = $this->getQueue();
         $queue[] = $event;
 
         // Keep queue capped to 100 items max to prevent excessive file size
@@ -45,7 +49,7 @@ class TelemetryQueue
             $queue = array_slice($queue, -100);
         }
 
-        $this->cache->set(self::QUEUE_CACHE_KEY, $queue, 86400);
+        $this->cache->set($this->queueKey, $queue, 86400);
     }
 
     /**
@@ -57,13 +61,18 @@ class TelemetryQueue
             return false;
         }
 
-        $queue = $this->cache->get(self::QUEUE_CACHE_KEY, []);
+        // The API did not answer a moment ago: don't make every visitor's request wait for it.
+        if ($this->cache->get($this->pauseKey)) {
+            return false;
+        }
+
+        $queue = $this->getQueue();
         if (empty($queue)) {
             return true;
         }
 
-        // Clear queue locally before sending to prevent re-sending
-        $this->cache->delete(self::QUEUE_CACHE_KEY);
+        // Taken off the queue so another request does not send them too; whatever is not delivered goes back below.
+        $this->cache->delete($this->queueKey);
 
         // If fastcgi is available, close HTTP response first so user doesn't wait
         if (function_exists('fastcgi_finish_request')) {
@@ -76,7 +85,7 @@ class TelemetryQueue
         $secret     = $this->config->getPairingSecret();
         $secretKey  = (strlen($secret) === 128 && ctype_xdigit($secret)) ? hex2bin($secret) : $secret;
 
-        foreach ($queue as $event) {
+        foreach (array_values($queue) as $i => $event) {
             $rawType   = strtoupper((string) ($event['event_type'] ?? 'UNKNOWN'));
             $eventType = match ($rawType) {
                 'MALWARE_SUSPICIOUS_FILE_ALERT' => 'malware_detected',
@@ -92,7 +101,10 @@ class TelemetryQueue
                 'client_ip'  => $event['client_ip'] ?? null,
                 'uri'        => $event['uri'] ?? null,
                 'timestamp'  => $event['timestamp'] ?? time(),
-            ]);
+            ], JSON_INVALID_UTF8_SUBSTITUTE);
+            if ($payload === false) {
+                continue;
+            }
 
             $timestamp = (string) time();
             $nonce     = bin2hex(random_bytes(8));
@@ -111,10 +123,22 @@ class TelemetryQueue
                 'x-webkernelai-nonce: ' . $nonce,
                 'x-webkernelai-signature: ' . $signature,
             ]);
-            curl_setopt($ch, CURLOPT_TIMEOUT_MS, 2000);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, 1500);
+            curl_setopt($ch, CURLOPT_TIMEOUT_MS, 5000);
             curl_setopt($ch, CURLOPT_NOSIGNAL, 1);
             @curl_exec($ch);
+            $status    = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $connected = curl_errno($ch) === 0;
             @curl_close($ch);
+
+            // No answer, or the API is in trouble: keep this event and the rest, and try again in a minute.
+            // Other answers (a wrong key, a bad request) would be the same next time, so those are dropped.
+            if (!$connected || $status >= 500 || $status === 429) {
+                $unsent = array_merge(array_slice(array_values($queue), $i), $this->getQueue());
+                $this->cache->set($this->queueKey, array_slice($unsent, -100), 86400);
+                $this->cache->set($this->pauseKey, 1, self::RETRY_AFTER);
+                return false;
+            }
         }
 
         return true;
@@ -122,6 +146,7 @@ class TelemetryQueue
 
     public function getQueue(): array
     {
-        return $this->cache->get(self::QUEUE_CACHE_KEY, []);
+        $queue = $this->cache->get($this->queueKey, []);
+        return is_array($queue) ? $queue : [];
     }
 }

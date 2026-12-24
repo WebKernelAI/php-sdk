@@ -15,7 +15,6 @@ use WebKernelAI\SDK\Cache\CacheManager;
  */
 class RequestTelemetry
 {
-    private const BUFFER_KEY      = 'req_telemetry_buffer';
     private const MAX_BUFFER      = 100;
     private const FLUSH_THRESHOLD = 20;
     private const FLUSH_INTERVAL  = 60;
@@ -25,11 +24,13 @@ class RequestTelemetry
     private Config $config;
     private CacheManager $cache;
     private float $startedAt;
+    private string $bufferKey;
 
     public function __construct(Config $config, CacheManager $cache)
     {
         $this->config    = $config;
         $this->cache     = $cache;
+        $this->bufferKey = 'req_telemetry_buffer_' . $config->getSiteKey();
         $this->startedAt = isset($_SERVER['REQUEST_TIME_FLOAT']) ? (float) $_SERVER['REQUEST_TIME_FLOAT'] : microtime(true);
     }
 
@@ -64,7 +65,7 @@ class RequestTelemetry
             'path'              => substr($path, 0, 1024),
             'query_param_names' => $queryNames,
             'protocol'          => (string) ($_SERVER['SERVER_PROTOCOL'] ?? ''),
-            'client_ip'         => $this->clientIp(),
+            'client_ip'         => \WebKernelAI\SDK\Security\RateLimiter::visitorIp(),
             'country'           => isset($_SERVER['HTTP_CF_IPCOUNTRY']) ? substr((string) $_SERVER['HTTP_CF_IPCOUNTRY'], 0, 8) : null,
             'user_agent'        => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 512),
             'referer'           => isset($_SERVER['HTTP_REFERER']) ? substr((string) $_SERVER['HTTP_REFERER'], 0, 512) : null,
@@ -79,7 +80,7 @@ class RequestTelemetry
             'sdk_version'       => self::SDK_VERSION,
         ];
 
-        $buffer = $this->cache->get(self::BUFFER_KEY, []);
+        $buffer = $this->cache->get($this->bufferKey, []);
         if (!is_array($buffer)) {
             $buffer = [];
         }
@@ -91,16 +92,16 @@ class RequestTelemetry
         $oldest = strtotime((string) ($buffer[0]['timestamp'] ?? 'now')) ?: time();
         $urgent = in_array($outcome, ['BLOCKED', 'RATE_LIMITED', 'FLAGGED'], true);
         if ($urgent || count($buffer) >= self::FLUSH_THRESHOLD || (time() - $oldest) >= self::FLUSH_INTERVAL) {
-            $this->cache->delete(self::BUFFER_KEY);
+            $this->cache->delete($this->bufferKey);
             $this->send($buffer);
         } else {
-            $this->cache->set(self::BUFFER_KEY, $buffer, 3600);
+            $this->cache->set($this->bufferKey, $buffer, 3600);
         }
     }
 
     private function send(array $requests): void
     {
-        $body = json_encode(['requests' => array_values($requests)], JSON_UNESCAPED_SLASHES);
+        $body = json_encode(['requests' => array_values($requests)], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         if ($body === false) {
             return;
         }
@@ -151,16 +152,6 @@ class RequestTelemetry
         ]]));
     }
 
-    private function clientIp(): string
-    {
-        foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP', 'REMOTE_ADDR'] as $k) {
-            if (!empty($_SERVER[$k]) && filter_var($_SERVER[$k], FILTER_VALIDATE_IP)) {
-                return (string) $_SERVER[$k];
-            }
-        }
-        return '';
-    }
-
     private function classifyBot(): ?string
     {
         $ua = strtolower((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
@@ -170,10 +161,9 @@ class RequestTelemetry
         if (preg_match('/sqlmap|nikto|nmap|masscan|zgrab|wpscan|acunetix|nessus|dirbuster|gobuster|nuclei/', $ua)) {
             return 'malicious';
         }
-        if (preg_match('/googlebot|bingbot|duckduckbot|yandex|baiduspider|applebot|gptbot|claudebot|perplexity/', $ua)) {
-            return 'verified';
-        }
-        if (preg_match('/bot|crawl|spider|curl|wget|python-requests|httpclient|go-http/', $ua)) {
+        // Anyone can send "Googlebot" as their name, so it is only a claim here. The API checks the IP address
+        // and marks the real ones as verified.
+        if (preg_match('/bot|crawl|spider|yandex|perplexity|curl|wget|python-requests|httpclient|go-http/', $ua)) {
             return 'unverified';
         }
         return null;

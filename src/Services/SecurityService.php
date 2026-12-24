@@ -5,6 +5,7 @@ namespace WebKernelAI\SDK\Services;
 use WebKernelAI\SDK\Config;
 use WebKernelAI\SDK\Cache\CacheManager;
 use WebKernelAI\SDK\Security\Waf;
+use WebKernelAI\SDK\Security\WafEngine;
 use WebKernelAI\SDK\Security\Headers;
 use WebKernelAI\SDK\Security\UploadGuard;
 use WebKernelAI\SDK\Security\IntegrityEngine;
@@ -21,6 +22,7 @@ class SecurityService
     private CacheManager $cache;
     private EventDispatcher $events;
     private Waf $waf;
+    private array $firewall;
     private RateLimiter $rateLimiter;
     private TelemetryQueue $telemetry;
     private RequestTelemetry $requestTelemetry;
@@ -41,7 +43,8 @@ class SecurityService
         $bannedIps      = $this->cache->get('banned_ips', []);
         $excludedRoutes = $config->getExcludedRoutes();
         $whitelistedIps = $config->getWhitelistedIps();
-        $this->waf      = new Waf($dynamicRules, $bannedIps, $excludedRoutes, $whitelistedIps);
+        $this->firewall = self::firewallSettings($this->cache);
+        $this->waf      = (new Waf($dynamicRules, $bannedIps, $excludedRoutes, $whitelistedIps))->applySettings($this->firewall);
 
         // Register async shutdown flush for telemetry
         register_shutdown_function([$this->telemetry, 'flushAsync']);
@@ -63,6 +66,12 @@ class SecurityService
             }
         }
         return $cfg;
+    }
+
+    /** Settings from the dashboard's Firewall tab: mode, blocked_ips, allowed_ips, allowed_paths. */
+    public static function firewallSettings(CacheManager $cache): array
+    {
+        return WafEngine::cleanSettings($cache->get('firewall_settings', []));
     }
 
     public function recordRequestTelemetry(): void
@@ -144,13 +153,20 @@ class SecurityService
         }
 
         // 4. Inspect WAF Rules (Builtin + Dynamic Cloud Signatures)
-        if ($this->config->isWafEnabled()) {
+        if ($this->config->isWafEnabled() && $this->firewall['mode'] !== 'off') {
             $wafResult = $this->waf->inspectRequest();
-            if ($wafResult['blocked']) {
+            if ($wafResult['blocked'] && $this->firewall['mode'] === 'monitor' && $wafResult['type'] !== 'banned_ip') {
+                // Monitor only: report the attack, but let the request through.
+                $this->outcome = 'FLAGGED';
+                $this->outcomeExtra = ['threat_category' => strtolower((string) $wafResult['type']), 'severity' => 'medium', 'mitigation_action' => 'monitor', 'block_reason' => 'Found in: ' . $wafResult['key']];
+            } elseif ($wafResult['blocked']) {
                 $this->events->dispatch('ThreatBlocked', $wafResult);
-                $this->telemetry->record('WAF_THREAT_BLOCKED', $wafResult);
+                if ($wafResult['type'] !== 'banned_ip') {
+                    // Emails the owner; no need for an IP they blocked themselves.
+                    $this->telemetry->record('WAF_THREAT_BLOCKED', $wafResult);
+                }
                 $this->outcome = 'BLOCKED';
-                $this->outcomeExtra = ['threat_category' => strtolower((string) ($wafResult['type'] ?? 'waf')), 'severity' => 'high', 'mitigation_action' => 'block', 'block_reason' => 'WAF rule: ' . (string) ($wafResult['type'] ?? 'unknown')];
+                $this->outcomeExtra = ['threat_category' => strtolower((string) ($wafResult['type'] ?? 'waf')), 'severity' => 'high', 'mitigation_action' => 'block', 'block_reason' => $wafResult['type'] === 'banned_ip' ? 'Blocked IP' : 'Found in: ' . $wafResult['key']];
 
                 http_response_code(403);
                 header('Content-Type: application/json');
@@ -164,8 +180,9 @@ class SecurityService
         }
 
         // 5. Deep File Malware & Suspicious Directory Scanner (Non-destructive Alerting, throttled to 5 min)
-        if ($this->config->isIntegrityEnabled() && !$this->cache->get('integrity_last_run')) {
-            $this->cache->set('integrity_last_run', time(), 300);
+        $lastRunKey = 'integrity_last_run_' . $this->config->getSiteKey();
+        if ($this->config->isIntegrityEnabled() && !$this->cache->get($lastRunKey)) {
+            $this->cache->set($lastRunKey, time(), 300);
             $rootDir = $this->config->getRootDir();
             if (!empty($rootDir) && is_dir($rootDir)) {
                 $integrityResult = IntegrityEngine::inspect(
@@ -176,19 +193,23 @@ class SecurityService
                 if (!empty($integrityResult['flagged'])) {
                     $this->events->dispatch('MalwareDetected', $integrityResult);
                     $hasSeoSpam = false;
+                    $isCritical = false;
                     $paths = [];
                     foreach ($integrityResult['flagged'] as $item) {
                         if (($item['type'] ?? '') === 'SUSPICIOUS_SEO_SPAM_DIRECTORY') {
                             $hasSeoSpam = true;
                         }
-                        if (!empty($item['directory'])) {
-                            $paths[] = $item['directory'];
+                        foreach ($item['threats_details'] ?? [] as $threat) {
+                            $isCritical = $isCritical || ($threat['severity'] ?? '') === 'CRITICAL';
                         }
+                        $paths[] = $item['directory'] ?? $item['file'] ?? '';
                     }
 
                     $this->telemetry->record($hasSeoSpam ? 'SEO_SPAM_DETECTED' : 'MALWARE_SUSPICIOUS_FILE_ALERT', [
                         'summary' => 'Suspicious files or directories detected in root inspection',
-                        'path'    => implode(', ', $paths),
+                        'path'    => implode(', ', array_filter($paths)),
+                        'severity' => $isCritical ? 'critical' : 'medium',
+                        'site_root' => realpath($rootDir) ?: $rootDir,
                         'flagged' => $integrityResult['flagged'],
                     ]);
                 }

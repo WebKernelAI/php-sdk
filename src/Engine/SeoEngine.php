@@ -111,8 +111,9 @@ class SeoEngine
                 $isMatch = false;
 
                 if (!empty($rule['is_regex'])) {
-                    if (@preg_match('~' . $src . '~i', $currentUri)) {
-                        $target = @preg_replace('~' . $src . '~i', $target, $currentUri);
+                    $resolved = self::resolvePatternRedirect((string) ($rule['source_path'] ?? $src), (string) $target, $currentUri);
+                    if ($resolved !== null) {
+                        $target = $resolved;
                         $isMatch = true;
                     }
                 } else {
@@ -142,16 +143,77 @@ class SeoEngine
         $schemaData = $rules['schemas'] ?? null;
 
         if ($metaData || $schemaData) {
-            ob_start(function ($html) use ($metaData, $schemaData) {
-                return $this->injectMetaAndSchemas($html, $metaData, $schemaData);
+            ob_start(function ($html) use ($metaData, $schemaData, $currentUri) {
+                return $this->injectMetaAndSchemas($html, $metaData, $schemaData, $currentUri);
             });
         }
+    }
+
+    /** Undo the slash older versions stored in front of an anchored pattern ("/^/old"). */
+    public static function normalizePattern(string $pattern): string
+    {
+        return strpos($pattern, '/^') === 0 ? substr($pattern, 1) : $pattern;
+    }
+
+    /**
+     * Target of a regex redirect for this path, or null when it doesn't apply. Text captured from
+     * the request may fill in the path but never change which site the visitor is sent to.
+     */
+    public static function resolvePatternRedirect(string $pattern, string $target, string $path): ?string
+    {
+        // A control character as delimiter never clashes with the pattern itself.
+        $regex = "\x01" . self::normalizePattern($pattern) . "\x01i";
+        if (@preg_match($regex, $path) !== 1) {
+            return null;
+        }
+        $resolved = @preg_replace($regex, $target, $path);
+        if (!is_string($resolved) || $resolved === '' || $resolved === $path) {
+            return null;
+        }
+        // The host as written in the rule, up to any "$1" ("https://example.com$1").
+        if (preg_match('~^https?://([^/?#$\\\\]+)~i', $target, $host)) {
+            $sameSite = preg_match('~^https?://([^/?#\\\\]+)~i', $resolved, $final) === 1
+                && strcasecmp($host[1], $final[1]) === 0;
+            return $sameSite ? $resolved : null;
+        }
+        return preg_match('~^(?:[/\\\\]{2}|[a-z][a-z0-9+.-]*:)~i', $resolved) ? null : $resolved;
+    }
+
+    /**
+     * Schema blocks for this page. The dashboard sends a list of {condition, payload}; plain
+     * JSON-LD set by older versions or sync_rules has no condition and applies everywhere.
+     * Plain PHP has no post types, so a "post" is a page marked og:type=article and a "page"
+     * is any other page except the homepage.
+     */
+    private static function schemasForPage(array $schemas, string $html, string $path): array
+    {
+        if (empty($schemas)) {
+            return [];
+        }
+        $isList = array_keys($schemas) === range(0, count($schemas) - 1);
+        $isHome = in_array($path, ['', '/', '/index.php', '/index.html'], true);
+        $isPost = !$isHome && preg_match('/<meta\b(?=[^>]*og:type)(?=[^>]*\barticle\b)[^>]*>/i', $html) === 1;
+        $applies = ['all' => true, 'homepage' => $isHome, 'post' => $isPost, 'page' => !$isHome && !$isPost];
+
+        $blocks = [];
+        foreach ($isList ? $schemas : [$schemas] as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $wrapped = array_key_exists('payload', $item);
+            $payload = $wrapped ? $item['payload'] : $item;
+            if (!is_array($payload) || empty($payload) || ($wrapped && empty($applies[$item['condition'] ?? 'all']))) {
+                continue;
+            }
+            $blocks[] = empty($payload['@context']) ? array_merge(['@context' => 'https://schema.org'], $payload) : $payload;
+        }
+        return $blocks;
     }
 
     /**
      * Inject Meta Tags and JSON-LD Schemas into HTML <head>.
      */
-    public function injectMetaAndSchemas(string $html, ?array $meta, ?array $schemas): string
+    public function injectMetaAndSchemas(string $html, ?array $meta, ?array $schemas, string $path = '/'): string
     {
         if (empty($html) || strpos($html, '</head>') === false) {
             return $html;
@@ -175,14 +237,12 @@ class SeoEngine
 
         // 3. JSON-LD Schema Injection
         if (!empty($schemas)) {
-            // Always re-encode (a string is decoded first) with JSON_HEX_TAG, so no value can
-            // contain "</script>" and break out into the page.
-            $schemaValue = is_string($schemas) ? json_decode($schemas, true) : $schemas;
-            $jsonSchema = is_array($schemaValue)
-                ? json_encode($schemaValue, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_HEX_TAG | JSON_HEX_AMP)
-                : false;
-            if ($jsonSchema) {
-                $injections[] = "<script type=\"application/ld+json\">\n{$jsonSchema}\n</script>";
+            foreach (self::schemasForPage($schemas, $html, $path) as $schema) {
+                // JSON_HEX_TAG: no value can contain "</script>" and break out into the page.
+                $jsonSchema = json_encode($schema, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_HEX_TAG | JSON_HEX_AMP);
+                if ($jsonSchema) {
+                    $injections[] = "<script type=\"application/ld+json\">\n{$jsonSchema}\n</script>";
+                }
             }
         }
 

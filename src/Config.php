@@ -85,6 +85,12 @@ class Config
     public function getTimeout(): int { return $this->timeout; }
     public function getMaxRetries(): int { return $this->maxRetries; }
 
+    /** Tells websites apart that share one cache folder (the default one is shared by a whole hosting account). */
+    public function getSiteKey(): string
+    {
+        return substr(md5($this->siteId . '|' . $this->rootDir), 0, 12);
+    }
+
     public function isValid(): bool
     {
         return !empty($this->siteId) && !empty($this->pairingSecret);

@@ -79,33 +79,18 @@ class RateLimiter
 
     public function getClientIp(): string
     {
-        $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+        return self::visitorIp();
+    }
 
-        // Forwarded headers are set by the client unless a proxy overwrites them, so they only
-        // count when the request comes from a proxy listed in WEBKERNELAI_TRUSTED_PROXIES
-        // (comma-separated IPs, or "*" when the app is only reachable through the proxy).
+    /**
+     * The visitor's IP. Forwarding headers can be faked, so they only count when the request comes
+     * from Cloudflare or from a proxy listed in WEBKERNELAI_TRUSTED_PROXIES (comma-separated IPs or
+     * ranges, or "*" when the app is only reachable through the proxy).
+     */
+    public static function visitorIp(): string
+    {
         $trustedEnv = getenv('WEBKERNELAI_TRUSTED_PROXIES') ?: (defined('WEBKERNELAI_TRUSTED_PROXIES') ? (string) constant('WEBKERNELAI_TRUSTED_PROXIES') : '');
-        $trusted = array_filter(array_map('trim', explode(',', (string) $trustedEnv)));
-        if ($remote === '' || empty($trusted) || !(in_array('*', $trusted, true) || in_array($remote, $trusted, true))) {
-            return $remote !== '' ? $remote : '127.0.0.1';
-        }
-
-        $headers = [
-            'HTTP_CF_CONNECTING_IP', // Cloudflare
-            'HTTP_X_FORWARDED_FOR',  // Standard proxy
-            'REMOTE_ADDR'
-        ];
-
-        foreach ($headers as $header) {
-            if (!empty($_SERVER[$header])) {
-                $ipList = explode(',', $_SERVER[$header]);
-                $candidate = trim($ipList[0]);
-                if (filter_var($candidate, FILTER_VALIDATE_IP)) {
-                    return $candidate;
-                }
-            }
-        }
-
-        return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        $ip = WafEngine::clientIp(array_filter(array_map('trim', explode(',', (string) $trustedEnv))));
+        return $ip !== '' ? $ip : '127.0.0.1';
     }
 }

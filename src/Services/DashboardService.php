@@ -5,6 +5,7 @@ namespace WebKernelAI\SDK\Services;
 use WebKernelAI\SDK\Config;
 use WebKernelAI\SDK\Cache\CacheManager;
 use WebKernelAI\SDK\Security\Authenticator;
+use WebKernelAI\SDK\Security\WafEngine;
 use WebKernelAI\SDK\Events\EventDispatcher;
 use WebKernelAI\SDK\Http\ApiClient;
 use WebKernelAI\SDK\Engine\SeoEngine;
@@ -71,7 +72,7 @@ class DashboardService
                     'capabilities' => [
                         'ping', 'info', 'files', 'meta-sync', 'control-config', 'seo-objects',
                         'security-overview', 'text-controls', 'redirects', 'schemas', 'security-scan-v2', 'infections',
-                        'sync_rules', 'purge_cache'
+                        'firewall', 'sync_rules', 'purge_cache'
                     ],
                     'text_files'   => $this->textFileStatus(),
                     'timestamp'    => time()
@@ -146,7 +147,7 @@ class DashboardService
                 $rules = $this->cache->get(SeoEngine::CACHE_KEY, []);
                 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     if (isset($data['override_enabled'])) {
-                        $this->cache->set('wka_override_enabled', (bool) $data['override_enabled'], 86400 * 365);
+                        $this->cache->set('wka_override_enabled', (bool) $data['override_enabled'], 0);
                     }
                     if (isset($data['trust_badge_enabled'])) {
                         $this->cache->set('wka_trust_badge_enabled', (bool) $data['trust_badge_enabled'], 86400 * 365);
@@ -192,6 +193,18 @@ class DashboardService
                         ], $storedConfig)
                     ];
                 }
+                break;
+
+            case 'firewall':
+                if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($data['settings'])) {
+                    $this->cache->set('firewall_settings', WafEngine::cleanSettings($data['settings']), 0);
+                }
+                $firewall = SecurityService::firewallSettings($this->cache);
+                $response = [
+                    'status'   => 'success',
+                    'active'   => $this->config->isWafEnabled() && $firewall['mode'] !== 'off' && $this->cache->get('wka_override_enabled', true) !== false,
+                    'settings' => $firewall,
+                ];
                 break;
 
             case 'text-controls':
@@ -245,14 +258,16 @@ class DashboardService
                         $target = $r['target_url'] ?? $r['target'] ?? '';
                         $code   = (int) ($r['status_code'] ?? $r['code'] ?? 301);
                         if (!empty($source) && !empty($target)) {
-                            $cleanSource = '/' . ltrim($source, '/');
+                            // A pattern is kept as written: a slash before "^" would stop it matching.
+                            $isRegex = !empty($r['is_regex']);
+                            $cleanSource = $isRegex ? SeoEngine::normalizePattern($source) : '/' . ltrim($source, '/');
                             $redirectRules[$cleanSource] = [
                                 'source_path' => $cleanSource,
                                 'target_url'  => $target,
                                 'target'      => $target,
                                 'status_code' => $code,
                                 'code'        => $code,
-                                'is_regex'    => !empty($r['is_regex']),
+                                'is_regex'    => $isRegex,
                             ];
                         }
                     }
