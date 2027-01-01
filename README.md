@@ -36,17 +36,52 @@ The SDK stays inactive until both the site ID and pairing secret are set.
 
 ### Laravel
 
-The service provider is registered automatically. Add the middleware to your HTTP kernel:
+The service provider is registered automatically. In Laravel 11 and newer, add the middleware in `bootstrap/app.php`:
 
 ```php
-\WebKernelAI\SDK\Laravel\WebKernelAISecurityMiddleware::class
+->withMiddleware(function (Middleware $middleware): void {
+    $middleware->append(\WebKernelAI\SDK\Laravel\WebKernelAISecurityMiddleware::class);
+})
 ```
+
+In Laravel 10 and older, add that class to `$middleware` in `app/Http/Kernel.php`.
 
 It reads `services.webkernelai.site_id` and `services.webkernelai.pairing_secret`, falling back to the environment variables above.
 
 ### CodeIgniter
 
-Register `\WebKernelAI\SDK\CodeIgniter\WebKernelAISecurityFilter` as a filter (CodeIgniter 4) or call `WebKernelAISecurityFilter::hook()` from a `pre_system` hook (CodeIgniter 3). It reads the environment variables above, or `webkernelai_site_id` and `webkernelai_pairing_secret` from your config.
+**CodeIgniter 4.5 and newer:** put the environment variables in `.env`, then in `app/Config/Filters.php` add the alias and run it first in `$required`, so it also answers the dashboard:
+
+```php
+public array $aliases = [
+    // ...
+    'webkernelai' => \WebKernelAI\SDK\CodeIgniter\WebKernelAISecurityFilter::class,
+];
+
+public array $required = [
+    'before' => ['webkernelai', 'forcehttps', 'pagecache'],
+    // ...
+];
+```
+
+**CodeIgniter 4.0 to 4.4:** use the standalone code below at the top of `public/index.php`.
+
+**CodeIgniter 3:** in `application/config/config.php`:
+
+```php
+$config['enable_hooks'] = TRUE;
+$config['composer_autoload'] = FCPATH . 'vendor/autoload.php';
+$config['webkernelai_site_id'] = 'your_site_id';
+$config['webkernelai_pairing_secret'] = 'your_pairing_secret';
+```
+
+and in `application/config/hooks.php`:
+
+```php
+$hook['pre_system'] = function () {
+    \WebKernelAI\SDK\CodeIgniter\WebKernelAISecurityFilter::hook();
+};
+```
 
 ### Standalone PHP (`auto_prepend_file` or `index.php`)
 
@@ -63,6 +98,16 @@ $client->boot();
 
 Without Composer, `require 'path/to/webkernelai-php-sdk/bootstrap.php';` boots the SDK from the environment variables.
 
+### Trusted IPs and blocked URLs
+
+```php
+'whitelisted_ips' => ['203.0.113.10'], // no request limit, blocked URLs or attack checks
+'blocked_paths'   => ['/backup'],      // 403 for everyone else, pages below it included
+'excluded_routes' => ['/admin'],       // the opposite: the attack checks are skipped here
+```
+
+Laravel also reads `WEBKERNELAI_WHITELISTED_IPS` and `WEBKERNELAI_BLOCKED_PATHS` (comma-separated); CodeIgniter reads the same variables, and CodeIgniter 3 also `webkernelai_whitelisted_ips` and `webkernelai_blocked_paths` from its config. Only requests that reach PHP can be blocked: files the web server sends by itself, such as a `.zip` in the web root, must be blocked in the server settings.
+
 ## Features
 - **Layer-7 WAF**: Protects `$_GET`, `$_POST`, `$_COOKIE`, and `REQUEST_URI` against SQLi, XSS, Traversal, RCE, and wrappers.
 - **Upload Guard**: Blocks dangerous extensions and PHP payloads in `$_FILES`.
@@ -74,6 +119,12 @@ Without Composer, `require 'path/to/webkernelai-php-sdk/bootstrap.php';` boots t
 ## Changelog
 
 ### 1.2.0
+- **New:** `blocked_paths` closes pages to everyone except whitelisted IPs. Set it in code, or under Blocked URLs in the dashboard's Firewall tab.
+- **Changed:** whitelisted IPs now also skip the request limit. Before this they only skipped the attack checks.
+- **Fixed:** on Laravel, every HTML page failed with a server error when the middleware was active.
+- **Fixed:** the Laravel service provider now builds the client, and reads the environment variables when `services.webkernelai` is not set.
+- **Fixed:** on CodeIgniter 4, the filter stopped every page with an error.
+- **Fixed:** on PHP 7.4, the SDK crashed when it was loaded.
 - **New:** request telemetry. Each request's outcome (allowed, blocked, rate-limited) is batched and sent, HMAC-signed, to the dashboard, which fills the "Cloud WAF & Zero-Trust Attack Shield" panel. Before this the panel always showed "Telemetry Offline" for PHP SDK sites.
 - **Fixed:** llms.txt / robots.txt saved in the dashboard could be ignored: they were kept in two different places, and the copy expired after 30 days. They are now stored in one place, permanently.
 - **Fixed:** a physical `llms.txt` / `robots.txt` in the document root is served by the web server before PHP runs, so dashboard edits never showed. If the file is writable, the SDK now writes the dashboard content into it (the original is kept as `<file>.wka-backup`).

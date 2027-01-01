@@ -21,12 +21,21 @@ class SecurityIntegrityTest extends TestCase
     protected function tearDown(): void
     {
         if (is_dir($this->tempDir)) {
-            IntegrityEngine::purgeDirectory($this->tempDir);
+            self::removeDirectory($this->tempDir);
         }
         parent::tearDown();
     }
 
-    public function testIntegrityEnginePurgesRogueDirectories(): void
+    private static function removeDirectory(string $dir): void
+    {
+        foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $item) {
+            $path = $dir . DIRECTORY_SEPARATOR . $item;
+            is_dir($path) ? self::removeDirectory($path) : @unlink($path);
+        }
+        @rmdir($dir);
+    }
+
+    public function testIntegrityEngineReportsRogueDirectoriesWithoutDeleting(): void
     {
         // Create legitimate framework directories
         @mkdir($this->tempDir . '/application', 0777, true);
@@ -43,10 +52,12 @@ class SecurityIntegrityTest extends TestCase
         $result = IntegrityEngine::enforce($this->tempDir, [], true);
 
         $this->assertTrue($result['success']);
-        $this->assertContains('testimonials', $result['purged']);
-        $this->assertContains('itproductservices', $result['purged']);
-        $this->assertFileDoesNotExist($rogueDir1);
-        $this->assertFileDoesNotExist($rogueDir2);
+        $flagged = array_column($result['flagged'], 'directory');
+        $this->assertContains('testimonials', $flagged);
+        $this->assertContains('itproductservices', $flagged);
+        $this->assertNotContains('application', $flagged);
+        $this->assertFileExists($rogueDir1 . '/index.php');
+        $this->assertFileExists($rogueDir2 . '/sitemap.xml');
 
         // Verify legitimate folders remain intact
         $this->assertDirectoryExists($this->tempDir . '/application');

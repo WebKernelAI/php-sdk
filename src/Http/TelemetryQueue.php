@@ -87,12 +87,11 @@ class TelemetryQueue
 
         foreach (array_values($queue) as $i => $event) {
             $rawType   = strtoupper((string) ($event['event_type'] ?? 'UNKNOWN'));
-            $eventType = match ($rawType) {
+            $eventType = [
                 'MALWARE_SUSPICIOUS_FILE_ALERT' => 'malware_detected',
                 'SEO_SPAM_DETECTED'             => 'seo_spam_detected',
                 'RATE_LIMIT_BLOCKED'            => 'brute_force_lockout',
-                default                         => strtolower($rawType),
-            };
+            ][$rawType] ?? strtolower($rawType);
 
             $payload = json_encode([
                 'event_type' => $eventType,

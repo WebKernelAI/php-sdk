@@ -153,6 +153,55 @@ class WafEngine
         return false;
     }
 
+    /**
+     * True when the request asks for a blocked URL or a page below it. Unlike pathListed(), odd
+     * spellings of the address ("//", "..", capitals, "/index.php/page") still match.
+     */
+    public static function requestBlocked(array $paths): bool
+    {
+        if (!$paths) {
+            return false;
+        }
+        $requested = [self::cleanPath(self::requestPath())];
+        // Some frameworks also open a page as "/?/page" or "/index.php?/page".
+        $query = (string) (explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[1] ?? '');
+        $query = rawurldecode(explode('&', $query, 2)[0]);
+        if ($query !== '' && $query[0] === '/') {
+            $requested[] = self::cleanPath(explode('?', $query, 2)[0]);
+        }
+        foreach ($paths as $blocked) {
+            $blocked = self::cleanPath(rawurldecode(trim((string) $blocked)));
+            foreach ($requested as $path) {
+                if ($blocked !== '/' && ($path === $blocked || strpos($path, $blocked . '/') === 0)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** One spelling for every way to write the same address. */
+    private static function cleanPath(string $path): string
+    {
+        $path = (string) preg_replace('~^https?://[^/]*~i', '', str_replace(["\0", '\\'], ['', '/'], $path));
+        $path = function_exists('mb_strtolower') ? mb_strtolower($path, 'UTF-8') : strtolower($path);
+        $parts = [];
+        foreach (explode('/', $path) as $part) {
+            if ($part === '..') {
+                array_pop($parts);
+            } elseif ($part !== '' && $part !== '.') {
+                $parts[] = $part;
+            }
+        }
+        $last = count($parts) - 1;
+        foreach ($parts as $i => $part) {
+            if ($part === 'index.php' && $i < $last) {
+                unset($parts[$i]);
+            }
+        }
+        return '/' . implode('/', $parts);
+    }
+
     /** True when the IP is in a list of addresses and CIDR ranges. */
     public static function ipListed(string $ip, array $list): bool
     {
@@ -225,6 +274,7 @@ class WafEngine
             'blocked_ips'   => array_slice(array_values(array_filter($strings($settings['blocked_ips'] ?? []), $isIp)), 0, 500),
             'allowed_ips'   => array_slice(array_values(array_filter($strings($settings['allowed_ips'] ?? []), $isIp)), 0, 100),
             'allowed_paths' => array_slice(array_values(array_filter($strings($settings['allowed_paths'] ?? []), $isPath)), 0, 100),
+            'blocked_paths' => array_slice(array_values(array_filter($strings($settings['blocked_paths'] ?? []), $isPath)), 0, 100),
         ];
     }
 }

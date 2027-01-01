@@ -23,6 +23,20 @@ class SdkTest extends TestCase
         $this->assertFalse(Signer::verifySignature($payload, $timestamp, $nonce, 'invalid_sig', $secret));
     }
 
+    public function testPlainRedirectIgnoresTrailingSlash()
+    {
+        $_SERVER['HTTP_HOST'] = 'example.com';
+        $applies = [\WebKernelAI\SDK\Engine\SeoEngine::class, 'plainRedirectApplies'];
+        $this->assertTrue($applies('/old/', '/new', '/old'));
+        $this->assertTrue($applies('/old', '/new', '/old/'));
+        $this->assertTrue($applies('/old', '/old/', '/old'));
+        $this->assertFalse($applies('/old', '/old/', '/old/'));
+        $this->assertFalse($applies('/old', 'https://example.com/old/', '/old/'));
+        $this->assertTrue($applies('/old', 'https://other.com/old/', '/old/'));
+        $this->assertFalse($applies('/old', '/a', '/old/', ['/old' => [], '/old/' => []]));
+        $this->assertFalse($applies('/old', '/new', '/older'));
+    }
+
     public function testWafInspection()
     {
         $waf = new Waf();

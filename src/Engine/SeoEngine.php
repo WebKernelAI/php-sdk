@@ -117,10 +117,8 @@ class SeoEngine
                         $isMatch = true;
                     }
                 } else {
-                    $cleanSrc = '/' . ltrim($src, '/');
-                    if ($cleanSrc === $currentUri || $src === $fullUrl || $src === $fullUrlSlash) {
-                        $isMatch = true;
-                    }
+                    $isMatch = $src === $fullUrl || $src === $fullUrlSlash
+                        || self::plainRedirectApplies((string) $src, (string) $target, $currentUri, $rules['redirects']);
                 }
 
                 if ($isMatch && !empty($target) && !headers_sent()) {
@@ -147,6 +145,30 @@ class SeoEngine
                 return $this->injectMetaAndSchemas($html, $metaData, $schemaData, $currentUri);
             });
         }
+    }
+
+    /**
+     * Whether a plain (non-regex) rule applies to this path. "/old" and "/old/" count as the same
+     * address, but a rule written exactly like the path goes first, and the looser match is
+     * skipped when it would lead straight back to the same page.
+     */
+    public static function plainRedirectApplies(string $source, string $target, string $path, array $allRules = []): bool
+    {
+        $source = '/' . ltrim($source, '/');
+        if ($source === $path) {
+            return true;
+        }
+        if (rtrim($source, '/') !== rtrim($path, '/') || isset($allRules[$path])) {
+            return false;
+        }
+        return rtrim((string) parse_url($target, PHP_URL_PATH), '/') !== rtrim($path, '/')
+            || preg_match('~^(?:https?:)?//~i', $target) === 1 && !self::isOwnHost($target);
+    }
+
+    private static function isOwnHost(string $url): bool
+    {
+        $own = preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? ''));
+        return strcasecmp((string) parse_url($url, PHP_URL_HOST), (string) $own) === 0;
     }
 
     /** Undo the slash older versions stored in front of an anchored pattern ("/^/old"). */

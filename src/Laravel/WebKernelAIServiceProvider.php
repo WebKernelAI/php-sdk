@@ -2,6 +2,9 @@
 
 namespace WebKernelAI\SDK\Laravel;
 
+use WebKernelAI\SDK\Client;
+use WebKernelAI\SDK\ConfigBuilder;
+
 if (!class_exists('Illuminate\Support\ServiceProvider')) {
     abstract class BaseServiceProvider
     {
@@ -18,8 +21,8 @@ class WebKernelAIServiceProvider extends BaseServiceProvider
     {
         $this->app->singleton(Client::class, function ($app) {
             $config = ConfigBuilder::make()
-                ->siteId(config('services.webkernelai.site_id', ''))
-                ->pairingSecret(config('services.webkernelai.pairing_secret', ''))
+                ->siteId((string) (config('services.webkernelai.site_id') ?: env('WEBKERNELAI_SITE_ID', '')))
+                ->pairingSecret((string) (config('services.webkernelai.pairing_secret') ?: env('WEBKERNELAI_PAIRING_SECRET', '')))
                 ->cacheDir(storage_path('framework/cache/webkernelai'))
                 ->build();
 

@@ -132,6 +132,29 @@ if (!$rateBlocked['blocked'] || $rateBlocked['reason'] !== 'rate_limit_exceeded'
 }
 echo "   [PASS] WAF and RateLimiter functioning correctly.\n\n";
 
+// 5b. Blocked URLs and trusted IPs
+echo "5b. Testing blocked URLs and trusted IPs...\n";
+$blockedWaf = new Waf([], [], ['/admin'], ['198.51.100.0/24'], ['/private', '/Admin/reports/']);
+$shouldBlock = ['/private', '/private/', '/private/a?x=1', '//private', '/PRIVATE', '/x/../private', '/./private', '/%70rivate',
+    '/index.php/private', '/?/private', '/index.php?/private&a=1', 'http://example.com/private', '/admin/reports/2026'];
+$shouldPass = ['/', '/privately', '/public/private', '/admin', '/?page=/private', '/index.php'];
+$_SERVER['REMOTE_ADDR'] = '203.0.113.88';
+foreach ([[$shouldBlock, true], [$shouldPass, false]] as [$uris, $expected]) {
+    foreach ($uris as $uri) {
+        $_SERVER['REQUEST_URI'] = $uri;
+        $res = $blockedWaf->inspectRequest();
+        if ($res['blocked'] !== $expected || ($expected && $res['type'] !== 'blocked_path')) {
+            throw new Exception("Blocked URLs: wrong answer for {$uri}");
+        }
+    }
+}
+$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+$_SERVER['REQUEST_URI'] = '/private';
+if ($blockedWaf->inspectRequest()['blocked'] || !$blockedWaf->isTrustedIp('198.51.100.7') || $blockedWaf->isTrustedIp('203.0.113.88')) {
+    throw new Exception("Trusted IPs must be able to open blocked URLs, and nobody else");
+}
+echo "   [PASS] Blocked URLs are closed to everyone except trusted IPs.\n\n";
+
 // 6. Test Client::quickBoot()
 echo "6. Testing Client::quickBoot() in Non-Destructive Mode...\n";
 $_FILES = [];

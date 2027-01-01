@@ -135,6 +135,7 @@ class ConfigBuilder
 
     private array $excludedRoutes = ['/admin', '/backend', '/administrator', '/dashboard'];
     private array $whitelistedIps = [];
+    private array $blockedPaths = [];
 
     public function excludedRoutes(array $routes): self
     {
@@ -145,6 +146,13 @@ class ConfigBuilder
     public function whitelistedIps(array $ips): self
     {
         $this->whitelistedIps = $ips;
+        return $this;
+    }
+
+    /** Pages nobody can open except whitelisted IPs, for example ['/backup']. */
+    public function blockedPaths(array $paths): self
+    {
+        $this->blockedPaths = $paths;
         return $this;
     }
 
@@ -177,6 +185,7 @@ class ConfigBuilder
             'allowed_dirs'             => $this->allowedDirs,
             'excluded_routes'          => $this->excludedRoutes,
             'whitelisted_ips'          => $this->whitelistedIps,
+            'blocked_paths'            => $this->blockedPaths,
             'timeout'                  => $this->timeout,
             'max_retries'              => $this->maxRetries,
         ]);

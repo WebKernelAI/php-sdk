@@ -16,7 +16,7 @@ use WebKernelAI\SDK\Support\Environment;
 
 $command = $argv[1] ?? 'help';
 
-echo "WebKernelAI CLI v1.1.0\n";
+echo "WebKernelAI CLI v" . \WebKernelAI\SDK\Http\RequestTelemetry::SDK_VERSION . "\n";
 echo "----------------------\n";
 
 switch ($command) {

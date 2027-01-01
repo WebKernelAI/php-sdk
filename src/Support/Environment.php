@@ -21,7 +21,7 @@ class Environment
         }
 
         return [
-            'sdk_version'     => '1.2.0',
+            'sdk_version'     => \WebKernelAI\SDK\Http\RequestTelemetry::SDK_VERSION,
             'php_version'     => $phpVersion,
             'php_eol_status'  => $eolStatus,
             'php_vulnerable'  => $vulnerable,

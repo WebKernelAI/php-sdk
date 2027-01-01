@@ -44,7 +44,7 @@ class SecurityService
         $excludedRoutes = $config->getExcludedRoutes();
         $whitelistedIps = $config->getWhitelistedIps();
         $this->firewall = self::firewallSettings($this->cache);
-        $this->waf      = (new Waf($dynamicRules, $bannedIps, $excludedRoutes, $whitelistedIps))->applySettings($this->firewall);
+        $this->waf      = (new Waf($dynamicRules, $bannedIps, $excludedRoutes, $whitelistedIps, $config->getBlockedPaths()))->applySettings($this->firewall);
 
         // Register async shutdown flush for telemetry
         register_shutdown_function([$this->telemetry, 'flushAsync']);
@@ -68,7 +68,7 @@ class SecurityService
         return $cfg;
     }
 
-    /** Settings from the dashboard's Firewall tab: mode, blocked_ips, allowed_ips, allowed_paths. */
+    /** Settings from the dashboard's Firewall tab: mode, blocked_ips, allowed_ips, allowed_paths, blocked_paths. */
     public static function firewallSettings(CacheManager $cache): array
     {
         return WafEngine::cleanSettings($cache->get('firewall_settings', []));
@@ -112,7 +112,7 @@ class SecurityService
         }
 
         // 2. IP Rate Limiting & Anti-Brute-Force Shield
-        if ($this->config->isRateLimiterEnabled()) {
+        if ($this->config->isRateLimiterEnabled() && !$this->waf->isTrustedIp(RateLimiter::visitorIp())) {
             $rateCheck = $this->rateLimiter->inspect();
             if ($rateCheck['blocked']) {
                 $this->events->dispatch('RateLimitExceeded', $rateCheck);
@@ -155,18 +155,19 @@ class SecurityService
         // 4. Inspect WAF Rules (Builtin + Dynamic Cloud Signatures)
         if ($this->config->isWafEnabled() && $this->firewall['mode'] !== 'off') {
             $wafResult = $this->waf->inspectRequest();
-            if ($wafResult['blocked'] && $this->firewall['mode'] === 'monitor' && $wafResult['type'] !== 'banned_ip') {
+            // Chosen by the owner, not a detected attack: blocked in monitor mode too, and no alert email.
+            $ownRule = in_array($wafResult['type'] ?? '', ['banned_ip', 'blocked_path'], true);
+            if ($wafResult['blocked'] && $this->firewall['mode'] === 'monitor' && !$ownRule) {
                 // Monitor only: report the attack, but let the request through.
                 $this->outcome = 'FLAGGED';
                 $this->outcomeExtra = ['threat_category' => strtolower((string) $wafResult['type']), 'severity' => 'medium', 'mitigation_action' => 'monitor', 'block_reason' => 'Found in: ' . $wafResult['key']];
             } elseif ($wafResult['blocked']) {
                 $this->events->dispatch('ThreatBlocked', $wafResult);
-                if ($wafResult['type'] !== 'banned_ip') {
-                    // Emails the owner; no need for an IP they blocked themselves.
+                if (!$ownRule) {
                     $this->telemetry->record('WAF_THREAT_BLOCKED', $wafResult);
                 }
                 $this->outcome = 'BLOCKED';
-                $this->outcomeExtra = ['threat_category' => strtolower((string) ($wafResult['type'] ?? 'waf')), 'severity' => 'high', 'mitigation_action' => 'block', 'block_reason' => $wafResult['type'] === 'banned_ip' ? 'Blocked IP' : 'Found in: ' . $wafResult['key']];
+                $this->outcomeExtra = ['threat_category' => strtolower((string) ($wafResult['type'] ?? 'waf')), 'severity' => 'high', 'mitigation_action' => 'block', 'block_reason' => ['banned_ip' => 'Blocked IP', 'blocked_path' => 'Blocked URL'][$wafResult['type']] ?? 'Found in: ' . $wafResult['key']];
 
                 http_response_code(403);
                 header('Content-Type: application/json');

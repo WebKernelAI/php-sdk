@@ -16,26 +16,17 @@ class WebKernelAISecurityMiddleware
             'pairing_secret'  => config('services.webkernelai.pairing_secret') ?: env('WEBKERNELAI_PAIRING_SECRET'),
             'excluded_routes' => config('services.webkernelai.excluded_routes') ?: (env('WEBKERNELAI_EXCLUDED_ROUTES') ? explode(',', env('WEBKERNELAI_EXCLUDED_ROUTES')) : ['/admin', '/backend', '/administrator', '/nova', '/filament', '/dashboard']),
             'whitelisted_ips' => config('services.webkernelai.whitelisted_ips') ?: (env('WEBKERNELAI_WHITELISTED_IPS') ? explode(',', env('WEBKERNELAI_WHITELISTED_IPS')) : []),
+            'blocked_paths'   => config('services.webkernelai.blocked_paths') ?: (env('WEBKERNELAI_BLOCKED_PATHS') ? explode(',', env('WEBKERNELAI_BLOCKED_PATHS')) : []),
             'cache_dir'       => storage_path('framework/cache/webkernelai'),
         ]);
     }
 
     public function handle($request, Closure $next)
     {
-        // Boot SDK (Handles Headers, WAF, and Remote Sync Endpoint)
+        // Handles headers, WAF and the remote sync endpoint. It also starts the output buffer that
+        // adds the dashboard's meta tags and schemas when the page is sent, so nothing is added here.
         $this->sdk->boot();
 
-        $response = $next($request);
-
-        // Inject Meta Tags into HTML response if applicable
-        if (method_exists($response, 'getContent') && method_exists($response, 'setContent')) {
-            $content = $response->getContent();
-            if (is_string($content) && strpos($content, '</head>') !== false) {
-                $modifiedContent = $this->sdk->getSeoEngine()->injectMetaTags($content, []);
-                $response->setContent($modifiedContent);
-            }
-        }
-
-        return $response;
+        return $next($request);
     }
 }

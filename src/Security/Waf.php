@@ -9,13 +9,15 @@ class Waf
     private array $excludedRoutes = [];
     private array $whitelistedIps = [];
     private array $allowedPaths = [];
+    private array $blockedPaths = [];
 
-    public function __construct(array $dynamicRules = [], array $bannedIps = [], array $excludedRoutes = [], array $whitelistedIps = [])
+    public function __construct(array $dynamicRules = [], array $bannedIps = [], array $excludedRoutes = [], array $whitelistedIps = [], array $blockedPaths = [])
     {
         $this->dynamicRules   = $dynamicRules;
         $this->bannedIps      = $bannedIps;
         $this->excludedRoutes = $excludedRoutes;
-        $this->whitelistedIps = $whitelistedIps;
+        $this->whitelistedIps = array_map('trim', $whitelistedIps);
+        $this->blockedPaths   = $blockedPaths;
     }
 
     public function setDynamicRules(array $rules): self
@@ -38,8 +40,14 @@ class Waf
 
     public function setWhitelistedIps(array $ips): self
     {
-        $this->whitelistedIps = $ips;
+        $this->whitelistedIps = array_map('trim', $ips);
         return $this;
+    }
+
+    /** True for visitors the site owner trusts: no request limit, blocked URLs or attack checks. */
+    public function isTrustedIp(string $ip): bool
+    {
+        return $ip !== '' && WafEngine::ipListed($ip, $this->whitelistedIps);
     }
 
     /** Apply settings from the dashboard's Firewall tab, on top of the ones in the site's code. */
@@ -48,6 +56,7 @@ class Waf
         $this->bannedIps      = array_merge($this->bannedIps, $settings['blocked_ips'] ?? []);
         $this->whitelistedIps = array_merge($this->whitelistedIps, $settings['allowed_ips'] ?? []);
         $this->allowedPaths   = $settings['allowed_paths'] ?? [];
+        $this->blockedPaths   = array_merge($this->blockedPaths, $settings['blocked_paths'] ?? []);
         return $this;
     }
 
@@ -59,8 +68,13 @@ class Waf
         $clientIp = RateLimiter::visitorIp();
 
         // 0. Check IP Whitelist (Immediate bypass)
-        if (!empty($clientIp) && WafEngine::ipListed($clientIp, $this->whitelistedIps)) {
+        if ($this->isTrustedIp($clientIp)) {
             return ['blocked' => false, 'bypassed' => true, 'reason' => 'whitelisted_ip'];
+        }
+
+        // 0b. Blocked URLs. Before the exceptions below, so admin pages can be blocked too.
+        if (WafEngine::requestBlocked($this->blockedPaths)) {
+            return ['blocked' => true, 'type' => 'blocked_path', 'source' => 'URI', 'key' => 'path'];
         }
 
         // 1. Check Excluded Routes (e.g. /admin, /backend, /administrator, /dashboard)
