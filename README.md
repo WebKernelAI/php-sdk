@@ -28,6 +28,7 @@ WEBKERNELAI_CACHE_DIR=/path/outside/web/root/webkernelai_cache
 | `WEBKERNELAI_API_URL` | No | WebKernelAI API address. Defaults to `https://api.webkernelai.com`. |
 | `WEBKERNELAI_TRUSTED_PROXIES` | Behind a CDN or proxy | Comma-separated IPs of your proxies, or `*` if your server only accepts traffic from the proxy. Forwarded IP headers (`CF-Connecting-IP`, `X-Forwarded-For`) are only used for requests from these addresses; otherwise the rate limiter uses `REMOTE_ADDR`, so visitors can't fake their IP. |
 | `WEBKERNELAI_ADMIN_SESSION_KEYS` | No | Extra session keys that mark an **administrator** session. The firewall skips its checks for admin sessions only. Built-in keys: `admin_id`, `is_admin`, `admin_logged_in`. Don't list keys that are set for every signed-in user. |
+| `WEBKERNELAI_REMOTE_UPDATES` | No | Set to `false` to stop the dashboard from updating or repairing the SDK on this website. |
 | `WEBKERNELAI_CACHE_DIR` | Recommended | Where the SDK stores its cache. Defaults to the system temp folder; on shared hosting, use a private folder outside the web root. |
 
 The SDK stays inactive until both the site ID and pairing secret are set.
@@ -116,7 +117,17 @@ Laravel also reads `WEBKERNELAI_WHITELISTED_IPS` and `WEBKERNELAI_BLOCKED_PATHS`
 - **Auto-Applied Trust Badge**: when enabled in the dashboard, the badge script is added to your HTML pages automatically (`WebKernelAI\SDK\Security\TrustBadge::inject()`).
 - **Async Telemetry**: Batched, HMAC-signed security & request telemetry.
 
+## Updates and repair
+
+The dashboard can update the SDK, or put its original files back if someone changed them. The SDK only installs releases signed with the WebKernelAI release key (`release.json`), never an older version than the one installed, and either replaces all files or none. PHP needs the `openssl` and `zlib` extensions and write access to the SDK folder.
+
+If you use Composer, also run `composer update webkernelai/php-sdk` in your project. Otherwise your next deployment brings the old version back.
+
 ## Changelog
+
+### 1.3.0
+- **New:** update the SDK from the dashboard. Only releases signed by WebKernelAI are accepted.
+- **New:** the dashboard shows when SDK files were changed, and **Repair** puts the original files back.
 
 ### 1.2.0
 - **New:** `blocked_paths` closes pages to everyone except whitelisted IPs. Set it in code, or under Blocked URLs in the dashboard's Firewall tab.

@@ -19,7 +19,7 @@ class RequestTelemetry
     private const FLUSH_THRESHOLD = 20;
     private const FLUSH_INTERVAL  = 60;
     private const INGEST_PATH     = '/api/v1/security/telemetry/ingest';
-    public const SDK_VERSION      = '1.2.0';
+    public const SDK_VERSION      = '1.3.0';
 
     private Config $config;
     private CacheManager $cache;

@@ -9,6 +9,7 @@ use WebKernelAI\SDK\Security\WafEngine;
 use WebKernelAI\SDK\Events\EventDispatcher;
 use WebKernelAI\SDK\Http\ApiClient;
 use WebKernelAI\SDK\Engine\SeoEngine;
+use WebKernelAI\SDK\Update\Updater;
 
 class DashboardService
 {
@@ -72,11 +73,23 @@ class DashboardService
                     'capabilities' => [
                         'ping', 'info', 'files', 'meta-sync', 'control-config', 'seo-objects',
                         'security-overview', 'text-controls', 'redirects', 'schemas', 'security-scan-v2', 'infections',
-                        'firewall', 'sync_rules', 'purge_cache'
+                        'firewall', 'sync_rules', 'purge_cache', 'sdk-update'
                     ],
+                    'integrity'    => (new Updater($this->config->isRemoteUpdatesEnabled()))->status(),
                     'text_files'   => $this->textFileStatus(),
                     'timestamp'    => time()
                 ];
+                break;
+
+            // Update to a new release, or install the current one again to undo changes to its files.
+            case 'sdk-update':
+                try {
+                    $response = ['status' => 'success', 'success' => true]
+                        + (new Updater($this->config->isRemoteUpdatesEnabled()))->install((string) ($data['release'] ?? ''), (string) ($data['package'] ?? ''));
+                } catch (\Throwable $e) {
+                    http_response_code(409);
+                    $response = ['status' => 'error', 'success' => false, 'code' => 'SDK_UPDATE_REFUSED', 'message' => $e->getMessage()];
+                }
                 break;
 
             case 'security-overview':
@@ -348,12 +361,12 @@ class DashboardService
                         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
                         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
                         curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-                        curl_setopt($ch, CURLOPT_USERAGENT, 'WebKernelAI-SDK/1.2.0');
+                        curl_setopt($ch, CURLOPT_USERAGENT, 'WebKernelAI-SDK/' . \WebKernelAI\SDK\Http\RequestTelemetry::SDK_VERSION);
                         $sitemapContent = curl_exec($ch) ?: '';
                         curl_close($ch);
                     }
                     if (empty($sitemapContent)) {
-                        $opts = ['http' => ['method' => 'GET', 'header' => "User-Agent: WebKernelAI-SDK/1.2.0\r\n"]];
+                        $opts = ['http' => ['method' => 'GET', 'header' => "User-Agent: WebKernelAI-SDK/" . \WebKernelAI\SDK\Http\RequestTelemetry::SDK_VERSION . "\r\n"]];
                         $sitemapContent = @file_get_contents($sitemapUrl, false, stream_context_create($opts)) ?: '';
                     }
                 }

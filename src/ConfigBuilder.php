@@ -156,6 +156,15 @@ class ConfigBuilder
         return $this;
     }
 
+    private ?bool $remoteUpdates = null;
+
+    /** Pass false to stop the dashboard from updating or repairing the SDK on this website. */
+    public function remoteUpdates(bool $allowed): self
+    {
+        $this->remoteUpdates = $allowed;
+        return $this;
+    }
+
     public function maxRetries(int $retries): self
     {
         $this->maxRetries = $retries;
@@ -186,6 +195,7 @@ class ConfigBuilder
             'excluded_routes'          => $this->excludedRoutes,
             'whitelisted_ips'          => $this->whitelistedIps,
             'blocked_paths'            => $this->blockedPaths,
+            'remote_updates'           => $this->remoteUpdates,
             'timeout'                  => $this->timeout,
             'max_retries'              => $this->maxRetries,
         ]);
