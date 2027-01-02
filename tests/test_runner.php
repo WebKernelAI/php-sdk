@@ -24,6 +24,50 @@ $tempDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'wk_malware_test_' . time(
 @mkdir($tempDir . '/my-other-website.com', 0777, true);
 file_put_contents($tempDir . '/my-other-website.com/wp-config.php', '<?php // Clean WordPress Config');
 
+// 0. Full website scan for the dashboard: planted folders, every part, real counts
+$scanRoot = $tempDir . '_scan';
+@mkdir($scanRoot . '/privacy-policy', 0777, true);
+@mkdir($scanRoot . '/application/a/b/c/d/e', 0777, true);
+file_put_contents($scanRoot . '/index.php', '<?php echo "home";');
+file_put_contents($scanRoot . '/photo.jpg', 'x');
+file_put_contents($scanRoot . '/application/a/b/c/d/e/x.php', '<?php passthru(' . chr(36) . '_REQUEST["cmd"]); ?>');
+file_put_contents($scanRoot . '/privacy-policy/index.html', '<html lang="id"><title>Bermain Game Online</title>' . str_repeat('<p>bermain game seru</p>', 5));
+$first = MalwareScanner::scanSite($scanRoot, 0, 2);
+$second = MalwareScanner::scanSite($scanRoot, 2, 2);
+$signatures = array_column(array_merge($first['threats'], $second['threats']), 'signature');
+sort($signatures);
+if ([$first['total'], $first['scanned'], $first['has_more'], $second['scanned'], $second['has_more']] !== [3, 2, true, 1, false] || $signatures !== ['direct_shell_input', 'gambling_doorway_spam']) {
+    throw new Exception('Full website scan is wrong: ' . json_encode([$first, $second]));
+}
+foreach (['/application/a/b/c/d/e/x.php', '/privacy-policy/index.html', '/index.php', '/photo.jpg'] as $f) { @unlink($scanRoot . $f); }
+if (MalwareScanner::scanSite($scanRoot . '/missing')['total'] !== 0) {
+    throw new Exception('A missing folder must report 0 files');
+}
+echo "0. Full website scan: OK\n";
+
+// 0b. Closing a spam folder: only real folders directly in the website's root, and it can be opened again
+$blockRoot = $tempDir . '_block';
+@mkdir($blockRoot . '/site/spam', 0777, true);
+@mkdir($blockRoot . '/outside', 0777, true);
+@mkdir($blockRoot . '/site/.git', 0777, true);
+@symlink($blockRoot . '/outside', $blockRoot . '/site/link');
+file_put_contents($blockRoot . '/site/spam/.htaccess', 'hacker');
+$block = \WebKernelAI\SDK\Security\FolderBlock::class;
+foreach (['', '.', '..', '../outside', '.git', 'spam/', 'link', 'missing'] as $name) {
+    if ($block::close($blockRoot . '/site', $name, 's') !== 'failed' || $block::open($blockRoot . '/site', $name, 's')) {
+        throw new Exception("This folder must be refused: '{$name}'");
+    }
+}
+$states = [
+    $block::close($blockRoot . '/site', 'spam', 's'), $block::close($blockRoot . '/site', 'spam', 's'), $block::isClosed($blockRoot . '/site/spam'),
+    $block::open($blockRoot . '/site', 'spam', 's'), file_get_contents($blockRoot . '/site/spam/.htaccess'),
+    $block::close($blockRoot . '/site', 'spam', 's'), $block::close($blockRoot . '/site', 'spam', 'another key'),
+];
+if ($states !== ['closed', 'closed', true, true, 'hacker', 'allowed', 'closed'] || file_exists($blockRoot . '/outside/.htaccess')) {
+    throw new Exception('Closing a folder is wrong: ' . json_encode($states));
+}
+echo "0b. Closing and opening a spam folder: OK\n";
+
 // 1. Test MalwareScanner (Deep File & Content Inspection)
 echo "1. Testing MalwareScanner (Deep Content Signatures)...\n";
 

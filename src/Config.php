@@ -26,6 +26,7 @@ class Config
     private array $whitelistedIps;
     private array $blockedPaths;
     private bool $remoteUpdates;
+    private bool $blockSpamFolders;
     private int $timeout;
     private int $maxRetries;
 
@@ -59,6 +60,9 @@ class Config
         $this->excludedRoutes       = (array) ($config['excluded_routes'] ?? ['/admin', '/backend', '/administrator', '/dashboard']);
         $this->whitelistedIps       = (array) ($config['whitelisted_ips'] ?? []);
         $this->blockedPaths         = (array) ($config['blocked_paths'] ?? []);
+        $blockSpamFolders           = $config['block_spam_folders'] ?? getenv('WEBKERNELAI_BLOCK_SPAM_FOLDERS');
+        $this->blockSpamFolders     = $blockSpamFolders === true || !in_array(strtolower(trim((string) $blockSpamFolders)), ['0', 'false', 'off', 'no'], true)
+            && ($config['block_spam_folders'] ?? null) !== false;
         $remoteUpdates              = $config['remote_updates'] ?? getenv('WEBKERNELAI_REMOTE_UPDATES');
         $this->remoteUpdates        = !in_array(is_string($remoteUpdates) ? strtolower(trim($remoteUpdates)) : $remoteUpdates, [false, '0', 'false', 'off', 'no'], true)
             || ($remoteUpdates === false && !isset($config['remote_updates']));
@@ -90,6 +94,7 @@ class Config
     public function getWhitelistedIps(): array { return $this->whitelistedIps; }
     /** Whether the dashboard may install signed SDK releases on this website. */
     public function isRemoteUpdatesEnabled(): bool { return $this->remoteUpdates; }
+    public function isSpamFolderBlockEnabled(): bool { return $this->blockSpamFolders; }
     public function getBlockedPaths(): array { return $this->blockedPaths; }
     public function getTimeout(): int { return $this->timeout; }
     public function getMaxRetries(): int { return $this->maxRetries; }

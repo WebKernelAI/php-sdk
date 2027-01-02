@@ -8,6 +8,7 @@ use WebKernelAI\SDK\Security\Waf;
 use WebKernelAI\SDK\Security\WafEngine;
 use WebKernelAI\SDK\Security\Headers;
 use WebKernelAI\SDK\Security\UploadGuard;
+use WebKernelAI\SDK\Security\FolderBlock;
 use WebKernelAI\SDK\Security\IntegrityEngine;
 use WebKernelAI\SDK\Security\MalwareScanner;
 use WebKernelAI\SDK\Security\RateLimiter;
@@ -192,6 +193,14 @@ class SecurityService
                 );
 
                 if (!empty($integrityResult['flagged'])) {
+                    if ($this->config->isSpamFolderBlockEnabled()) {
+                        foreach ($integrityResult['flagged'] as &$found) {
+                            if (!empty($found['certain'])) {
+                                $found['closed'] = FolderBlock::close($rootDir, $found['directory'], $this->config->getPairingSecret()) === 'closed';
+                            }
+                        }
+                        unset($found);
+                    }
                     $this->events->dispatch('MalwareDetected', $integrityResult);
                     $hasSeoSpam = false;
                     $isCritical = false;

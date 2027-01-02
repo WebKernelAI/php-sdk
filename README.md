@@ -29,6 +29,7 @@ WEBKERNELAI_CACHE_DIR=/path/outside/web/root/webkernelai_cache
 | `WEBKERNELAI_TRUSTED_PROXIES` | Behind a CDN or proxy | Comma-separated IPs of your proxies, or `*` if your server only accepts traffic from the proxy. Forwarded IP headers (`CF-Connecting-IP`, `X-Forwarded-For`) are only used for requests from these addresses; otherwise the rate limiter uses `REMOTE_ADDR`, so visitors can't fake their IP. |
 | `WEBKERNELAI_ADMIN_SESSION_KEYS` | No | Extra session keys that mark an **administrator** session. The firewall skips its checks for admin sessions only. Built-in keys: `admin_id`, `is_admin`, `admin_logged_in`. Don't list keys that are set for every signed-in user. |
 | `WEBKERNELAI_REMOTE_UPDATES` | No | Set to `false` to stop the dashboard from updating or repairing the SDK on this website. |
+| `WEBKERNELAI_BLOCK_SPAM_FOLDERS` | No | Set to `false` to only report planted spam folders, never close them to visitors. |
 | `WEBKERNELAI_CACHE_DIR` | Recommended | Where the SDK stores its cache. Defaults to the system temp folder; on shared hosting, use a private folder outside the web root. |
 
 The SDK stays inactive until both the site ID and pairing secret are set.
@@ -124,6 +125,11 @@ The dashboard can update the SDK, or put its original files back if someone chan
 If you use Composer, also run `composer update webkernelai/php-sdk` in your project. Otherwise your next deployment brings the old version back.
 
 ## Changelog
+
+### 1.3.1
+- **Fixed:** the dashboard's malware scan always reported 0 files and no threats. It now scans every code and page file on the website, and also reports planted folders.
+- **New:** recognizes online gambling pages planted in a new folder.
+- **New:** closes a planted spam folder to visitors (Apache and LiteSpeed, through a `.htaccess` file in that folder). Nothing is deleted. This only happens when an unknown folder has its own `index.html` and `sitemap.xml` and its page is gambling or Japanese shop spam. If the folder is yours, press **Whitelist** in the dashboard or add it to `allowed_dirs`.
 
 ### 1.3.0
 - **New:** update the SDK from the dashboard. Only releases signed by WebKernelAI are accepted.

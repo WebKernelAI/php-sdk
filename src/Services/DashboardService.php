@@ -73,7 +73,7 @@ class DashboardService
                     'capabilities' => [
                         'ping', 'info', 'files', 'meta-sync', 'control-config', 'seo-objects',
                         'security-overview', 'text-controls', 'redirects', 'schemas', 'security-scan-v2', 'infections',
-                        'firewall', 'sync_rules', 'purge_cache', 'sdk-update'
+                        'firewall', 'sync_rules', 'purge_cache', 'sdk-update', 'spam-folder'
                     ],
                     'integrity'    => (new Updater($this->config->isRemoteUpdatesEnabled()))->status(),
                     'text_files'   => $this->textFileStatus(),
@@ -90,6 +90,19 @@ class DashboardService
                     http_response_code(409);
                     $response = ['status' => 'error', 'success' => false, 'code' => 'SDK_UPDATE_REFUSED', 'message' => $e->getMessage()];
                 }
+                break;
+
+            // The owner says a folder is theirs (open), or takes that back.
+            case 'spam-folder':
+                $folder = (string) ($data['folder'] ?? '');
+                $root   = $this->config->getRootDir();
+                $done   = !empty($data['open'])
+                    ? \WebKernelAI\SDK\Security\FolderBlock::open($root, $folder, $this->config->getPairingSecret())
+                    : \WebKernelAI\SDK\Security\FolderBlock::forget($root, $folder);
+                if (!$done) {
+                    http_response_code(409);
+                }
+                $response = ['status' => $done ? 'success' : 'error', 'success' => $done];
                 break;
 
             case 'security-overview':
@@ -117,16 +130,16 @@ class DashboardService
                 $scanId = $data['scan_id'] ?? ('sdk_scan_' . time());
 
                 $rootDir = $this->config->getRootDir() ?: dirname($_SERVER['SCRIPT_FILENAME'] ?? getcwd());
-                $scanner = new \WebKernelAI\SDK\Security\MalwareScanner();
-                $scanResults = $scanner->scanDirectory($rootDir, 4, $limit);
+                $scan = \WebKernelAI\SDK\Security\MalwareScanner::scanSite($rootDir, $offset, $limit, $this->config->getAllowedDirs());
 
                 $response = [
                     'status'      => 'success',
                     'success'     => true,
                     'scan_id'     => $scanId,
-                    'total'       => $scanResults['total_scanned'] ?? 0,
-                    'clean_count' => ($scanResults['total_scanned'] ?? 0) - count($scanResults['threats_found'] ?? []),
-                    'has_more'    => false,
+                    'total'       => $scan['total'],
+                    'scanned'     => $scan['scanned'],
+                    'clean_count' => max(0, $scan['scanned'] - count($scan['threats'])),
+                    'has_more'    => $scan['has_more'],
                     'files'       => array_map(function ($threat) {
                         return [
                             'path'            => $threat['file_path'] ?? $threat['file'] ?? '',
@@ -142,6 +155,7 @@ class DashboardService
                             'line_number'     => $threat['line_number'] ?? null,
                             'snippet'         => $threat['snippet'] ?? null,
                             'sha256'          => $threat['sha256'] ?? null,
+                            'size'            => $threat['file_size'] ?? null,
                             'heuristics'      => [
                                 [
                                     'signature'   => $threat['signature'] ?? 'malware_signature',
@@ -152,7 +166,7 @@ class DashboardService
                                 ]
                             ]
                         ];
-                    }, $scanResults['threats_found'] ?? [])
+                    }, $scan['threats'])
                 ];
                 break;
 

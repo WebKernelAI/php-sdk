@@ -156,6 +156,15 @@ class ConfigBuilder
         return $this;
     }
 
+    private ?bool $blockSpamFolders = null;
+
+    /** Pass false to only report planted spam folders, never close them to visitors. */
+    public function blockSpamFolders(bool $block): self
+    {
+        $this->blockSpamFolders = $block;
+        return $this;
+    }
+
     private ?bool $remoteUpdates = null;
 
     /** Pass false to stop the dashboard from updating or repairing the SDK on this website. */
@@ -196,6 +205,7 @@ class ConfigBuilder
             'whitelisted_ips'          => $this->whitelistedIps,
             'blocked_paths'            => $this->blockedPaths,
             'remote_updates'           => $this->remoteUpdates,
+            'block_spam_folders'       => $this->blockSpamFolders,
             'timeout'                  => $this->timeout,
             'max_retries'              => $this->maxRetries,
         ]);

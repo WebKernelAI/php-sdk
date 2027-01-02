@@ -132,23 +132,29 @@ class IntegrityEngine
                 $names = array_map('strtolower', @scandir($fullPath) ?: []);
                 $isDoorway = (in_array('index.html', $names, true) || in_array('index.htm', $names, true)) && in_array('sitemap.xml', $names, true);
                 $isJapanese = false;
+                $isGambling = false;
                 foreach (['index.html', 'index.htm', 'index.php'] as $page) {
                     $isJapanese = $isJapanese || MalwareScanner::isJapaneseSpamPage($fullPath . DIRECTORY_SEPARATOR . $page);
+                    $isGambling = $isGambling || MalwareScanner::isGamblingSpamPage($fullPath . DIRECTORY_SEPARATOR . $page);
                 }
 
-                if ($isDoorway || $isJapanese) {
+                if ($isDoorway || $isJapanese || $isGambling) {
                     // The usual SEO-spam hack: a new folder with its own page and sitemap, the rest of the site untouched.
                     array_unshift($dirThreats, [
                         'status'      => $isJapanese ? 'MALICIOUS' : 'SUSPICIOUS',
                         'severity'    => 'CRITICAL',
-                        'signature'   => $isJapanese ? 'japanese_keyword_hack' : 'unrecognized_root_spam_directory',
+                        'signature'   => $isJapanese ? 'japanese_keyword_hack' : ($isGambling ? 'gambling_doorway_spam' : 'unrecognized_root_spam_directory'),
                         'description' => $isJapanese
                             ? 'Unknown folder with a Japanese shop page (Japanese keyword hack)'
-                            : 'Unrecognized root directory containing SEO spam doorway files (index.html + sitemap.xml)',
+                            : ($isGambling
+                                ? 'Unknown folder with an online gambling page (SEO spam hack)'
+                                : 'Unrecognized root directory containing SEO spam doorway files (index.html + sitemap.xml)'),
                         'file_path'   => $fullPath,
                     ]);
                     $flagged[] = [
                         'type'            => 'SUSPICIOUS_SEO_SPAM_DIRECTORY',
+                        // Sure enough to close the folder: its own page and sitemap, and spam text.
+                        'certain'         => $isDoorway && ($isJapanese || $isGambling),
                         'directory'       => $item,
                         'path'            => $fullPath,
                         'threat_count'    => count($dirThreats),
